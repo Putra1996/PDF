@@ -370,16 +370,17 @@ class Harness {
       const n = await this.page.evaluate(() => document.querySelectorAll("#toolResults > *").length);
       if (n > 0) break;
       const err = await this.page.evaluate(() => {
-        const t = document.querySelector("#toastWrap, .toast, #toast");
-        return t && /gagal|error|tidak bisa/i.test(t.textContent || "") ? t.textContent.trim() : "";
+        const t = document.querySelector("#toastWrap, .toast, #toast, #toasts");
+        const msg = t && (t.lastElementChild && t.id === "toasts" ? t.lastElementChild.textContent : t.textContent) || "";
+        return /gagal|error|tidak bisa|sertifikat PKCS#12|password salah/i.test(msg) ? msg.trim() : "";
       });
       if (err) return { ok: false, err, durasi: (Date.now() - t0) / 1000 };
     }
     const jumlah = await this.page.evaluate(() => document.querySelectorAll("#toolResults a").length);
     if (!jumlah) {
       const err = await this.page.evaluate(() => {
-        const t = document.querySelector(".toast");
-        return t ? t.textContent.trim() : "";
+        const t = document.querySelector(".toast, #toasts");
+        return t ? ((t.id === "toasts" && t.lastElementChild) ? t.lastElementChild.textContent.trim() : t.textContent.trim()) : "";
       });
       return { ok: false, err: err || "tidak ada berkas hasil", durasi: (Date.now() - t0) / 1000 };
     }
@@ -1064,6 +1065,20 @@ const FASE2 = [
         if (!info.terenkripsi) semuaOK = false;
       }
       cek("multi: keduanya benar-benar terenkripsi", semuaOK, "");
+    },
+  },
+  {
+    nama: "Galat: tanda tangan digital tanpa sertifikat",
+    async jalankan(h) {
+      await h.bukaAlat("digital-sign");
+      await h.unggah(fx("sample.pdf"));
+      const result = await h.jalankan({ timeout: 60 });
+      h.digitalSignError = String(result.err || "");
+      return result.keluar || [];
+    },
+    async validasi(h, out) {
+      const pesan = h.digitalSignError || "";
+      cek("galat: tanda tangan digital meminta P12/PFX dengan pesan jelas", out.length === 0 && /sertifikat PKCS#12/i.test(pesan), pesan.slice(0, 140));
     },
   },
   {

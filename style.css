@@ -5,7 +5,7 @@
 :root{
   /* Penanda build — naikkan setiap kali style.css berubah.
      Dipakai index.html untuk mendeteksi style.css basi di cache browser. */
-  --css-build:20261126a;
+  --css-build:20261129a;
   --bg:#f5f6fa;
   --bg-glow:#e6ebff;
   --surface:#ffffff;
@@ -1374,6 +1374,11 @@ code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
 }
 .ed-layer-name:hover,.ed-layer-name:focus-visible{color:var(--brand);text-decoration:underline}
 .ed-layer-name:focus-visible{outline:2px solid var(--brand);outline-offset:1px;border-radius:4px}
+.digital-sign-wrap{display:flex;flex-direction:column;gap:10px}
+.digital-sign-field{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--ink-2)}
+.digital-sign-field input{width:100%;min-height:38px;border:1px solid var(--line);border-radius:9px;padding:7px 9px;background:var(--surface);color:var(--ink);font:inherit}
+.digital-sign-field input[type="file"]{font-size:11px}
+.digital-sign-field input:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
 .ed-layer-row .btn{
   min-width:26px;padding:3px 5px;font-size:11px;
   display:inline-flex;align-items:center;justify-content:center;

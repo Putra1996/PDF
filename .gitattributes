@@ -1,0 +1,2 @@
+# esbuild bundle preserves template-literal whitespace needed for PDF xref serialization.
+vendor/pdf-digital-sign.min.js -whitespace

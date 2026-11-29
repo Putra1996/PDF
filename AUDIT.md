@@ -805,3 +805,9 @@ nonselected kini transparan/tipis. OCR tetap offline dan satu worker pada editor
 **Batas audit:** attachment adalah screenshot antarmuka, bukan sumber PDF scan.
 Akurasi OCR spesifik untuk dokumen pada screenshot belum dapat dinilai tanpa
 PDF asli (data pribadi boleh disamarkan).
+
+## Tanda tangan digital bersertifikat (fitur baru)
+
+Ditambahkan alat **Tanda tangan digital (sertifikat)** berbasis PAdES/CAdES detached dan sertifikat PKCS#12/PFX. Penandatanganan terjadi lokal di browser; private key/password tidak diunggah. PDF bertanda tangan sebelumnya ditolak agar tanda tangan lama tidak terinvalidasi. Signature bersifat invisible (bukan paraf gambar); TSA dan validasi kepercayaan CA belum disediakan, sehingga pengguna harus memeriksa status sertifikat pada pembaca PDF.
+
+Validasi integrasi: `node tools/audit-sign-digital.mjs` — **9 lulus, 0 gagal**. Uji memakai P12 self-signed test-only, membuka PDF output dengan pdf.js, lalu memverifikasi CMS detached atas ByteRange PDF menggunakan OpenSSL. Jangan pernah memakai `tools/fixtures/TEST-ONLY-signing.p12` untuk dokumen nyata; private key fixture tersebut sengaja dipublikasikan untuk pengujian.

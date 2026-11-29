@@ -982,6 +982,7 @@
     if (tool.custom === "organize") return void renderOrganize(host);
     if (tool.custom === "forms") return void renderForms(host);
     if (tool.custom === "sign") return void renderSign(host);
+    if (tool.custom === "digitalSign") return void renderDigitalSign(host);
     if (tool.custom === "redact") return void renderRedact(host);
     if (tool.custom === "html") return void renderHtml(host);
     if (tool.custom === "scan") return void renderScan(host);
@@ -1224,6 +1225,54 @@
        2. mengimpor tanda tangan dari foto atau QR code,
        3. pratinjau posisi tanda tangan di halaman PDF tujuan.
   */
+  function renderDigitalSign(host) {
+    const wrap = el("div", "digital-sign-wrap");
+    wrap.innerHTML = `
+      <p class="muted small"><b>Tanda tangan digital bersertifikat (PAdES)</b> mengunci integritas PDF dan menyertakan rantai sertifikat. Berbeda dari tanda tangan gambar, hasil ini dapat divalidasi di pembaca PDF. Sertifikat lokal Anda tidak diunggah.</p>
+      <label class="digital-sign-field"><span>Berkas sertifikat PKCS#12 (.p12 / .pfx)</span><input id="digitalSignCert" type="file" accept=".p12,.pfx,application/x-pkcs12" /></label>
+      <p id="digitalSignCertStatus" class="muted tiny">Pilih berkas sertifikat yang berisi private key dan sertifikat penanda tangan.</p>
+      <label class="digital-sign-field"><span>Password sertifikat</span><input id="digitalSignPassword" type="password" autocomplete="new-password" /></label>
+      <label class="digital-sign-field"><span>Nama penanda tangan (opsional)</span><input id="digitalSignName" type="text" autocomplete="off" /></label>
+      <label class="digital-sign-field"><span>Alasan penandatanganan (opsional)</span><input id="digitalSignReason" type="text" value="Disetujui" /></label>
+      <label class="digital-sign-field"><span>Lokasi (opsional)</span><input id="digitalSignLocation" type="text" autocomplete="off" /></label>
+      <p class="tool-warn"><b>Penting:</b> pembaca PDF dapat menandai sertifikat sebagai tidak dikenal bila tidak dipercaya penerbitnya. Aplikasi ini tidak mengesahkan identitas pemilik sertifikat dan belum menambahkan timestamp TSA.</p>
+      <p class="muted tiny">Pemrosesan berlangsung di perangkat ini. PDF yang sudah memiliki tanda tangan digital ditolak agar tanda tangan lama tidak rusak. PDF terenkripsi harus dibuka kuncinya terlebih dahulu.</p>`;
+    host.appendChild(wrap);
+    let certificate = null;
+    const file = wrap.querySelector("#digitalSignCert");
+    const pass = wrap.querySelector("#digitalSignPassword");
+    const status = wrap.querySelector("#digitalSignCertStatus");
+    file.addEventListener("change", async () => {
+      certificate = null;
+      const f = file.files && file.files[0];
+      if (!f) { status.textContent = "Pilih berkas sertifikat PKCS#12."; return; }
+      if (f.size > 16 * 1024 * 1024) { file.value = ""; status.textContent = "Sertifikat terlalu besar (maksimal 16 MB)."; return; }
+      try {
+        certificate = new Uint8Array(await f.arrayBuffer());
+        status.textContent = `${f.name} · ${(f.size / 1024).toFixed(1)} KB · hanya disimpan sementara di memori halaman.`;
+      } catch (_) { status.textContent = "Berkas sertifikat tidak dapat dibaca."; }
+    });
+    state.custom.opts.getSignerMaterial = () => {
+      if (!certificate) return null;
+      const material = { certificate: certificate.slice(), password: pass.value };
+      certificate.fill(0); certificate = null;
+      file.value = "";
+      pass.value = "";
+      status.textContent = "Kredensial telah dibersihkan dari formulir setelah dipakai. Pilih ulang sertifikat untuk proses berikutnya.";
+      return material;
+    };
+    state.custom.opts.signatureInfo = () => ({
+      name: wrap.querySelector("#digitalSignName").value.trim(),
+      reason: wrap.querySelector("#digitalSignReason").value.trim(),
+      location: wrap.querySelector("#digitalSignLocation").value.trim(),
+    });
+    state.custom.dispose = () => {
+      if (certificate) certificate.fill(0);
+      certificate = null;
+      pass.value = "";
+    };
+  }
+
   function renderSign(host) {
     const wrap = el("div", "sign-wrap");
     wrap.innerHTML = `
