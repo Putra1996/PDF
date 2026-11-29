@@ -2317,6 +2317,17 @@
     return { strategy, mode, dpi, quality };
   }
 
+  function compressTargetBytes() {
+    if (!$("#compressTargetEnabled")?.checked) return null;
+    const value = Number($("#compressTargetValue").value);
+    const unit = $("#compressTargetUnit").value;
+    const max = unit === "MB" ? 2048 : 2 * 1024 * 1024;
+    if (!Number.isFinite(value) || value <= 0 || value > max) {
+      throw new Error(`Masukkan target antara 1 ${unit} dan ${max} ${unit}.`);
+    }
+    return Math.floor(value * (unit === "MB" ? 1024 * 1024 : 1024));
+  }
+
   function compressSettings() {
     const level = document.querySelector('input[name="clevel"]:checked').value;
     const gray = $("#grayChk").checked;
@@ -2340,6 +2351,13 @@
       compressEstimateSchedule();
     });
   });
+  $("#compressTargetEnabled").addEventListener("change", () => {
+    $("#compressTargetControls").hidden = !$("#compressTargetEnabled").checked;
+    compressUpdateNote();
+  });
+  $("#compressTargetValue").addEventListener("input", compressUpdateNote);
+  $("#compressTargetUnit").addEventListener("change", compressUpdateNote);
+
   $("#cStrategy").addEventListener("change", () => {
     compressUpdateNote();
     compressSyncSliders();
@@ -2714,6 +2732,14 @@
   function compressUpdateNote() {
     const st = compressSettings();
     const note = $("#compressNote");
+    if ($("#compressTargetEnabled")?.checked) {
+      const value = Number($("#compressTargetValue").value);
+      const unit = $("#compressTargetUnit").value;
+      note.textContent = Number.isFinite(value) && value > 0
+        ? `Mode target maksimum ${value} ${unit} untuk setiap PDF. Jika file lebih besar dari target, aplikasi mencoba beberapa kombinasi resolusi/kualitas secara lokal; teks hasil raster tidak bisa dicari/disalin. Jika file sudah di bawah target, file asli dipertahankan. Batas ini bukan jaminan ukuran persis.${st.gray ? " Grayscale aktif saat rasterisasi." : ""}`
+        : "Masukkan target ukuran yang valid.";
+      return;
+    }
     const meta = st.cleanMeta ? " Metadata (judul, penulis, XMP) ikut dibersihkan." : "";
     if (st.mode === "lossless") {
       note.textContent =
@@ -2916,6 +2942,31 @@
   /* ---------- jalankan ---------- */
   $("#compressRunBtn").addEventListener("click", compressRun);
 
+  async function compressForTarget(engine, file, st, targetBytes, onProgress) {
+    // Jika berkas sudah di bawah batas, tak perlu merasterisasi atau membuang mutu.
+    if (file.size <= targetBytes) {
+      onProgress("Ukuran sudah di bawah target; berkas asli dipertahankan", 1);
+      return { bytes: file.bytes, pageCount: file.pageCount, unchanged: true, targetMet: true, dpi: null };
+    }
+    // Coba dari kualitas tertinggi ke terendah; hasil pertama yang memenuhi batas
+    // dipilih. Jika tak tercapai, simpan kandidat terkecil dan laporkan dengan jujur.
+    const candidates = [
+      [200, 0.82], [160, 0.74], [130, 0.66], [110, 0.58], [90, 0.48], [72, 0.35],
+    ];
+    let smallest = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const [dpi, quality] = candidates[i];
+      onProgress(`Percobaan ${i + 1}/${candidates.length} · ${dpi} DPI`, i / candidates.length);
+      const res = await engine.compress(file.bytes, {
+        mode: "raster", dpi, quality, gray: st.gray,
+        cleanMeta: st.cleanMeta, neverBigger: st.neverBigger,
+      }, (text, ratio) => onProgress(text, (i + Math.max(0, Math.min(1, ratio || 0))) / candidates.length));
+      if (!smallest || res.bytes.length < smallest.bytes.length) smallest = { ...res, dpi, quality };
+      if (res.bytes.length <= targetBytes) return { ...res, dpi, quality, targetMet: true };
+    }
+    return { ...smallest, targetMet: false };
+  }
+
   async function compressRun() {
     if (compress.busy || !compress.files.length) return;
     const engine = compressEngine();
@@ -2924,6 +2975,9 @@
       return;
     }
     const st = compressSettings();
+    let targetBytes = null;
+    try { targetBytes = compressTargetBytes(); }
+    catch (err) { toast(err.message, "err"); return; }
     compress.busy = true;
     $("#compressRunBtn").disabled = true;
     showOverlay("Mengompres…");
@@ -2937,29 +2991,24 @@
         setProgress((i / list.length) * 100);
         let res;
         try {
-          res = await engine.compress(
-            f.bytes,
-            {
-              mode: st.mode,
-              dpi: st.dpi,
-              quality: st.quality,
-              gray: st.gray,
-              cleanMeta: st.cleanMeta,
-              neverBigger: st.neverBigger,
-            },
-            (text, ratio) => {
-              const per = 100 / list.length;
-              const r = Math.max(0, Math.min(1, ratio || 0));
-              setProgress(i * per + r * per);
-              if (text) overlayText.textContent = `${f.name} — ${text}`;
-            }
-          );
+          const reportProgress = (text, ratio) => {
+            const per = 100 / list.length;
+            const r = Math.max(0, Math.min(1, ratio || 0));
+            setProgress(i * per + r * per);
+            if (text) overlayText.textContent = `${f.name} — ${text}`;
+          };
+          res = targetBytes
+            ? await compressForTarget(engine, f, st, targetBytes, reportProgress)
+            : await engine.compress(f.bytes, {
+                mode: st.mode, dpi: st.dpi, quality: st.quality, gray: st.gray,
+                cleanMeta: st.cleanMeta, neverBigger: st.neverBigger,
+              }, reportProgress);
         } catch (err) {
           console.error(err);
           toast(`Gagal mengompres "${f.name}". ${err?.message || err}`.trim(), "err", 6000);
           continue;
         }
-        const name = compressFileName(f, st.label, usedNames);
+        const name = compressFileName(f, targetBytes ? "target" : st.label, usedNames);
         const blob = new Blob([res.bytes], { type: "application/pdf" });
         const item = {
           uid: f.uid,
@@ -2969,7 +3018,10 @@
           size: blob.size,
           original: f.size,
           pageCount: res.pageCount,
-          label: st.label,
+          label: targetBytes ? "Target ukuran" : st.label,
+          targetBytes,
+          targetMet: targetBytes ? !!res.targetMet : null,
+          chosenDpi: targetBytes && !res.unchanged ? res.dpi : null,
           unchanged: !!res.unchanged,
           stats: res.stats || null,
         };
@@ -3039,6 +3091,15 @@
           ? "tidak berubah"
           : `${fmtSize(r.original)} → ${fmtSize(r.size)}` +
             (diff !== 0 ? ` (${pct > 0 ? "−" : "+"}${Math.abs(pct)}%)` : "");
+        if (r.targetBytes) {
+          const targetNote = document.createElement("span");
+          targetNote.className = "muted tiny";
+          const detail = r.chosenDpi ? `${r.chosenDpi} DPI` : "berkas asli dipertahankan";
+          targetNote.textContent = r.targetMet
+            ? `Target ${fmtSize(r.targetBytes)} tercapai · ${detail}`
+            : `Target ${fmtSize(r.targetBytes)} tidak tercapai; hasil terbaik ${fmtSize(r.size)} · ${detail}`;
+          row.appendChild(targetNote);
+        }
         if (r.stats && r.stats.images) {
           const im = r.stats.images;
           row.title =

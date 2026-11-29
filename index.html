@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#ffffff" />
 <meta name="author" content="Putra" />
 <title>Pemisah PDF — pecah, gabung &amp; kompres PDF, 100% di browser — by Putra</title>
-<link rel="stylesheet" href="style.css?v=20261129a" />
+<link rel="stylesheet" href="style.css?v=20261122b" />
 <script>
   /* terapkan tema lebih awal supaya tidak ada kedipan saat halaman dimuat */
   (function () {
@@ -34,7 +34,7 @@
 
      Cara ini membuat halaman pulih sendiri tanpa perlu hard refresh.
      ============================================================ */
-  window.PDF_BUILD = "20261129a";
+  window.PDF_BUILD = "20261122b";
   (function () {
     var percobaan = 0;
     function periksaStylesheet() {
@@ -406,6 +406,14 @@
       </div>
       <div class="est-summary" id="compressEstSummary" hidden></div>
 
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="compressTargetEnabled" /> Target ukuran maksimum per PDF</label>
+      <div class="target-size-row" id="compressTargetControls" hidden>
+        <label for="compressTargetValue">Ukuran maksimum</label>
+        <input id="compressTargetValue" type="number" min="1" max="2097152" step="1" value="2" inputmode="decimal" />
+        <select id="compressTargetUnit" aria-label="Satuan target ukuran"><option value="MB">MB</option><option value="KB">KB</option></select>
+        <p class="muted tiny" id="compressTargetHint">Target adalah batas maksimum untuk setiap file, bukan ukuran persis. Hasil terbaik bergantung pada isi PDF; jika batas tidak tercapai, aplikasi menampilkan selisihnya.</p>
+      </div>
+
       <div class="sliders" id="customOpts" hidden>
         <label class="slider-row" for="cStrategy">
           <span>Strategi</span>
@@ -561,20 +569,20 @@
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/pdf.min.js"></script>
 <script src="vendor/fonts/fonts.js"></script>
-<script src="compressor.js?v=20261129a"></script>
-<script src="tool-core.js?v=20261129a"></script>
-<script src="tool-preview.js?v=20261129a"></script>
-<script src="tool-xps.js?v=20261129a"></script>
-<script src="tool-crypto.js?v=20261129a"></script>
-<script src="tool-decrypt.js?v=20261129a"></script>
-<script src="tool-pdf.js?v=20261129a"></script>
-<script src="tool-convert.js?v=20261129a"></script>
-<script src="tool-translate-ai.js?v=20261129a"></script>
-<script src="tool-translate.js?v=20261129a"></script>
-<script src="vendor/pdf-digital-sign.min.js?v=20261129a"></script>
-<script src="tool-smart.js?v=20261129a"></script>
-<script src="tool-editor.js?v=20261129a"></script>
-<script src="tool-ui.js?v=20261129a"></script>
-<script src="app.js?v=20261129a"></script>
+<script src="compressor.js?v=20261122b"></script>
+<script src="tool-core.js?v=20261122b"></script>
+<script src="tool-preview.js?v=20261122b"></script>
+<script src="tool-xps.js?v=20261122b"></script>
+<script src="tool-crypto.js?v=20261122b"></script>
+<script src="tool-decrypt.js?v=20261122b"></script>
+<script src="tool-pdf.js?v=20261122b"></script>
+<script src="tool-convert.js?v=20261122b"></script>
+<script src="tool-translate-ai.js?v=20261122b"></script>
+<script src="tool-translate.js?v=20261122b"></script>
+<script src="vendor/pdf-digital-sign.min.js?v=20261122b"></script>
+<script src="tool-smart.js?v=20261122b"></script>
+<script src="tool-editor.js?v=20261122b"></script>
+<script src="tool-ui.js?v=20261122b"></script>
+<script src="app.js?v=20261122b"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@
 :root{
   /* Penanda build — naikkan setiap kali style.css berubah.
      Dipakai index.html untuk mendeteksi style.css basi di cache browser. */
-  --css-build:20261129a;
+  --css-build:20261122b;
   --bg:#f5f6fa;
   --bg-glow:#e6ebff;
   --surface:#ffffff;
@@ -540,7 +540,7 @@ code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
 }
 .mthumb img{width:100%;height:100%;object-fit:cover;display:block}
 .mmeta{flex:1;min-width:0}
-.mname{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mname{display:block;min-width:0;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .msub{font-size:11.5px;color:var(--ink-3)}
 .msel{
   flex:0 0 auto;font-size:11.5px;font-weight:600;color:var(--ink-2);
@@ -727,6 +727,11 @@ code{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
   background:var(--surface);border:1px solid var(--brand-line);color:var(--brand-dark);
   padding:1px 6px;border-radius:5px;
 }
+.target-size-row{display:grid;grid-template-columns:1fr minmax(90px,140px) 70px;gap:8px;align-items:center;margin:8px 0 12px;padding:12px;background:var(--surface-2);border:1px solid var(--line);border-radius:11px;font-size:12.5px;color:var(--ink-2)}
+.target-size-row[hidden]{display:none}
+.target-size-row input,.target-size-row select{min-height:38px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}
+.target-size-row p{grid-column:1/-1;margin:0}
+@media(max-width:480px){.target-size-row{grid-template-columns:1fr 1fr 70px}.target-size-row label{grid-column:1/-1}}
 .sliders{display:flex;flex-direction:column;gap:10px;margin-top:12px;padding:12px;background:var(--surface-2);border-radius:11px;border:1px solid var(--line)}
 .slider-row{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--ink-2)}
 .slider-row span{display:flex;justify-content:space-between;gap:8px}
