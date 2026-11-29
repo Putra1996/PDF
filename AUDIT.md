@@ -811,3 +811,9 @@ PDF asli (data pribadi boleh disamarkan).
 Ditambahkan alat **Tanda tangan digital (sertifikat)** berbasis PAdES/CAdES detached dan sertifikat PKCS#12/PFX. Penandatanganan terjadi lokal di browser; private key/password tidak diunggah. PDF bertanda tangan sebelumnya ditolak agar tanda tangan lama tidak terinvalidasi. Signature bersifat invisible (bukan paraf gambar); TSA dan validasi kepercayaan CA belum disediakan, sehingga pengguna harus memeriksa status sertifikat pada pembaca PDF.
 
 Validasi integrasi: `node tools/audit-sign-digital.mjs` — **9 lulus, 0 gagal**. Uji memakai P12 self-signed test-only, membuka PDF output dengan pdf.js, lalu memverifikasi CMS detached atas ByteRange PDF menggunakan OpenSSL. Jangan pernah memakai `tools/fixtures/TEST-ONLY-signing.p12` untuk dokumen nyata; private key fixture tersebut sengaja dipublikasikan untuk pengujian.
+
+## Target ukuran kompresi KB/MB — 2026-11-22
+
+Mode target baru menerapkan batas maksimum **per file** (bukan total batch), menurunkan resolusi/kualitas JPEG bertahap dan menjaga opsi “Jangan pernah memperbesar file”. Target bukan presisi/jaminan; setiap hasil menyatakan apakah batas tercapai. Mode ini merasterisasi teks sehingga tidak searchable, dan proses lokal di browser.
+
+- `node tools/audit-compress-target.mjs` — **8 lulus, 0 gagal**: input target nol ditolak, kontrol MB/KB, layout 360 px tanpa overflow; PDF gambar 11.378 byte dikompresi menjadi 8.650 byte dan memenuhi batas 9 KB, output tetap valid/1 halaman; target mustahil 1 KB dilaporkan tidak tercapai; tidak ada exception JavaScript.

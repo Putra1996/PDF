@@ -22,6 +22,7 @@ Seluruh proses berjalan **di dalam browser**: hanya pustaka lokal di `vendor/` (
 |---|---|
 | **Mode gelap / terang** | Tombol bulan/matahari di header. Pilihan disimpan di `localStorage`, mengikuti preferensi sistem bila belum pernah dipilih, dan tidak berkedip saat halaman dimuat. |
 | **Kompresi "Optimal"** | Teks & font tetap **vektor** (tetap tajam, zoom bebas, tetap bisa dicari). Hanya gambar raster yang resolusinya melebihi target DPI yang diperkecil. |
+| **Target ukuran KB/MB** | Mode batas maksimum per PDF; mencoba beberapa kombinasi resolusi/kualitas secara lokal. Target bukan ukuran persis atau jaminan—jika tak tercapai, hasil terbaik dan kegagalan target ditunjukkan. Teks dirasterisasi dalam mode ini. |
 | **Anti-membengkak** | Hasil kompresi **tidak pernah lebih besar** dari berkas asli — bila lebih besar, berkas asli dipakai kembali. |
 | **Deteksi halaman pindai** | Halaman yang hanya berisi satu foto besar dirender pada resolusi aslinya (tidak pernah di-*upsample*), jadi hasil tetap tajam dan kecil. |
 | **Bersihkan metadata** | Judul, penulis, kata kunci, dan XMP dibuang (opsional). Bila dimatikan, metadata asli dokumen dipertahankan. |
