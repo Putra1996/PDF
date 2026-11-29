@@ -120,7 +120,7 @@ Saat slider dinonaktifkan, muncul keterangan singkat di bawahnya yang menjelaska
 
 ## Tab 4 — Semua alat
 
-Launcher dengan **7 kategori** dan **33 alat**. Alur yang sudah punya
+Launcher dengan **7 kategori** dan **34 alat**. Alur yang sudah punya
 tab sendiri (Gabung, Pisah, Hapus/Ekstrak halaman, Kompres) **tidak
 diduplikasi** — semuanya memakai tautan ke alur yang sudah ada:
 
@@ -137,7 +137,7 @@ diduplikasi** — semuanya memakai tautan ke alur yang sudah ada:
 Fitur **OCR PDF** kini punya panggung preview editor sendiri. Setelah memilih PDF scan, tekan **“OCR → edit teks”** pada toolbar preview. Setiap baris hasil OCR menjadi lapisan yang bisa dipilih dan diedit langsung seperti objek Word: ubah isi, font, ukuran, warna, gaya, posisi, dan perataan. Foto/ilustrasi bisa dipilih lalu digeser, diubah ukurannya, diganti, dihapus, atau disisipkan. Tekan **Proses** di panel OCR untuk membuat PDF; teks edit diterapkan ke hasil akhir dan tetap searchable. Tombol **Edit hasil di preview** pada baris hasil membuka kembali PDF tersebut agar masih bisa diedit setelah OCR diproses; tekan **Proses** lagi untuk menyimpan revisi. Perubahan mendukung undo/redo dan simpan/buka proyek.
 
 OCR (Tesseract offline) memakai bahasa, resolusi, dan ambang confidence pilihan di panel (bawaan Indonesia, 250 DPI, confidence 30%), satu worker. Kata/baris dengan confidence rendah dilewati untuk mengurangi false positives; ambang dapat diturunkan untuk scan pudar. Kotak OCR yang belum dipilih tidak lagi menutupi scan. Pemilihan orientasi membandingkan orientasi intrinsik dan `/Rotate` saat keyakinan OCR rendah. **Catatan:** teks scan lama ditutup dengan warna latar sekitar lalu diganti lapisan teks; ini bukan content-aware fill, jadi bekas penutup dapat terlihat di latar foto/bertekstur. File tidak diunggah. Audit otomatis: `node tools/mkfixture-editor-ocr.mjs` lalu `node tools/audit-editor-ocr.mjs` (26/0; confidence, rotasi 0/90/180/270; PDF akhir cocok 99,0% piksel dengan preview dalam toleransi Δ32).
-| **Keamanan PDF** | Unlock PDF · Protect PDF · Sign PDF · Redact PDF · Compare PDF |
+| **Keamanan PDF** | Unlock PDF · Protect PDF · Sign PDF (visual) · Digital signature (PAdES) · Redact PDF · Compare PDF |
 | **Kecerdasan PDF** | AI Summarizer · Translate PDF · PDF to Markdown |
 
 Catatan:
@@ -168,6 +168,16 @@ Catatan:
   secara langsung. Format PNG, JPEG, dan WebP diterima; berkas korup
   (CRC PNG tidak cocok, PNG terpotong, JPEG tanpa frame) ditolak dengan
   pesan yang jelas, bukan membuat halaman beku.
+- **Tanda tangan digital (sertifikat)** membuat tanda tangan PAdES/CAdES detached
+  dari berkas sertifikat PKCS#12/PFX di browser. Private key dan password tidak
+  dikirim ke server; PDF memakai ByteRange agar perubahan setelah penandatanganan
+  dapat dideteksi. Tanda tangan bersifat **invisible** (tidak menggambar paraf),
+  tidak meminta timestamp TSA, dan sertifikat self-signed/tidak dikenal tetap
+  akan ditandai reader sebagai tidak tepercaya. Jangan gunakan test certificate
+  dari `tools/fixtures` untuk dokumen nyata. Berkas PDF yang sudah memiliki
+  tanda tangan digital ditolak agar signature lama tidak rusak. Bundle dan sumber
+  build ada di `tools/digital-sign-bundle/`; lisensi dependency di
+  `vendor/PDF-DIGITAL-SIGN-LICENSES.txt`.
 - **OCR** memakai mesin Tesseract yang ikut disertakan di `vendor/`
   (`TextDetector` bawaan browser juga dipakai bila tersedia).
 - **Terjemah PDF** punya **tiga mesin**:

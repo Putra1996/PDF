@@ -628,7 +628,66 @@
   });
 
   /* ============================================================
-     4. Redaksi PDF (benar — teks dihapus)
+     4. Tanda tangan digital PAdES dengan sertifikat PKCS#12
+     ============================================================ */
+  register({
+    id: "digital-sign",
+    cat: "security",
+    name: "Tanda tangan digital (sertifikat)",
+    desc: "Tandatangani PDF secara kriptografis memakai sertifikat PKCS#12/PFX; private key diproses lokal di browser.",
+    icon: "sign",
+    accept: ".pdf,application/pdf",
+    multiple: true,
+    custom: "digitalSign",
+    async run(ctx) {
+      if (!window.PDFDigitalSign || typeof window.PDFDigitalSign.signPdf !== "function") {
+        throw new Error("Modul tanda tangan digital tidak termuat. Muat ulang halaman dan coba lagi.");
+      }
+      const takeMaterial = ctx.opts && ctx.opts.getSignerMaterial;
+      if (typeof takeMaterial !== "function") throw new Error("Pilih berkas sertifikat PKCS#12 terlebih dahulu.");
+      const material = takeMaterial();
+      if (!material || !material.certificate) throw new Error("Pilih berkas sertifikat PKCS#12 terlebih dahulu.");
+      const info = typeof ctx.opts.signatureInfo === "function" ? ctx.opts.signatureInfo() : {};
+      const out = [];
+      try {
+        for (const f of ctx.files) {
+          const source = new TextDecoder("latin1").decode(f.bytes);
+          if (/\/ByteRange\s*\[/.test(source)) {
+            throw new Error(`"${f.name}" sudah memiliki tanda tangan digital. Menyimpan ulang dokumen bertanda tangan dapat membatalkan tanda tangan yang ada.`);
+          }
+          let bytes;
+          try {
+            bytes = await window.PDFDigitalSign.signPdf(f.bytes, material.certificate, material.password, info);
+          } catch (err) {
+            const message = String(err && err.message || err);
+            if (/password|decrypt|pkcs.?12|mac|authentication|too few bytes|asn\.1|\bder\b/i.test(message)) {
+              throw new Error("Sertifikat tidak dapat dibuka. Periksa password P12/PFX dan pastikan berkas memuat private key serta sertifikat.");
+            }
+            throw new Error("Penandatanganan gagal: " + message);
+          }
+          const doc = await openPdfjs(bytes);
+          const pages = doc.numPages;
+          try { await doc.destroy(); } catch (_) { /* abaikan */ }
+          const signedSource = new TextDecoder("latin1").decode(bytes);
+          if (!/\/ByteRange\s*\[\s*0\s+\d+\s+\d+\s+\d+\s*\]/.test(signedSource) || !/ETSI\.CAdES\.detached/.test(signedSource)) {
+            throw new Error("PDF hasil tidak lolos pemeriksaan ByteRange PAdES.");
+          }
+          out.push({
+            name: C.safeName(C.baseName(f.name)) + "-ditandatangani.pdf",
+            bytes,
+            note: `${pages} halaman · tanda tangan PAdES tertanam; verifikasi sertifikat di pembaca PDF`,
+          });
+          await tick();
+        }
+        return out;
+      } finally {
+        material.certificate.fill(0);
+      }
+    },
+  });
+
+  /* ============================================================
+     5. Redaksi PDF (benar — teks dihapus)
      ============================================================ */
   async function findMatches(pdfjs, term) {
     const hits = [];
