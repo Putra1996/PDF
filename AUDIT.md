@@ -788,6 +788,12 @@ dipindah, atau dihapus.
 
 ---
 
+# Deployment multi-host: GitHub Pages + Vercel — 2026-11-22
+
+Ditambahkan `vercel.json` untuk static output dari `dist/` dan `tools/build-static.mjs` untuk menyalin hanya `index.html`, CSS/JS runtime, serta `vendor/` + `ai/`. Folder audit, test certificate P12, fixture, dokumentasi, dan harness tidak ikut Vercel build. Header respons Vercel mengaktifkan `nosniff`, referrer policy ketat lintas-origin, dan membatasi izin kamera hanya untuk origin sendiri (fitur scan); mic/lokasi dinonaktifkan. Aplikasi masih kompatibel dengan GitHub Pages di subpath karena semua aset memakai URL relatif.
+
+Validasi artifact Vercel lokal: build menghasilkan `dist/` (~50 MB), aset runtime tersedia, `docs/`, `tools/`, `README.md`, dan `AUDIT.md` tidak ada di output. `tools/verify-produksi.mjs` terhadap `dist/` — **74 lulus, 0 gagal** (34 alat, alur split/gabung/kompres/OCR/repair, aksesibilitas, mobile 360 px, semua aset termuat, tanpa error console). Project Vercel belum bisa dibuat/dideploy dari sesi ini; pemilik perlu import repository ke Vercel. Host baru tidak menjamin Safe Browsing akan otomatis menyetujui domain.
+
 # Respons peringatan Safe Browsing — 2026-11-22
 
 Tangkapan layar Chrome memperlihatkan halaman interstitial “Dangerous site” untuk `putra1996.github.io/PDF/`. Pemeriksaan Google Transparency Report pada URL host `putra1996.github.io` melaporkan status unsafe dan kategori “social engineering” (mencoba mengelabui pengunjung agar membagikan info pribadi atau mengunduh software). Pemeriksaan repo pada branch audit menemukan aplikasi statis, tanpa `eval`/`new Function`/redirect/script eksternal di halaman utama; fungsi lokal memang mempunyai field password PDF/sertifikat dan pemrosesan file. Itu bukan bukti cukup untuk menyebut deteksi false-positive, maka jangan minta review sebelum pemilik melihat URL contoh di Search Console.
