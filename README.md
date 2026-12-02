@@ -16,6 +16,12 @@ Seluruh proses berjalan **di dalam browser**: hanya pustaka lokal di `vendor/` (
 | Isi halaman PDF (teks/stempel) | ❌ — sengaja tidak ada |
 | Metadata PDF (Producer/Creator) | ❌ — hanya `Pemisah PDF` |
 
+## Deployment
+
+- **GitHub Pages:** tetap memakai source root branch `main`; `_config.yml` mengecualikan dokumentasi dan alat uji dari situs.
+- **Vercel:** import repository ini sebagai static site. `vercel.json` menjalankan `node tools/build-static.mjs` dan menerbitkan hanya `dist/` berisi aplikasi serta aset runtime; `docs/`, `tools/`, sertifikat uji, dan fixture tidak ikut terbit. Tidak memerlukan framework, server-side function, environment secret, atau upload PDF.
+- Deployment Vercel memerlukan akun/project Vercel yang ditautkan ke repository; konfigurasi repo saja tidak dapat membuat project atau mengganti status Safe Browsing.
+
 ## Fitur baru (v2)
 
 | Fitur | Penjelasan |
