@@ -788,6 +788,14 @@ dipindah, atau dihapus.
 
 ---
 
+# Respons peringatan Safe Browsing — 2026-11-22
+
+Tangkapan layar Chrome memperlihatkan halaman interstitial “Dangerous site” untuk `putra1996.github.io/PDF/`. Pemeriksaan Google Transparency Report pada URL host `putra1996.github.io` melaporkan status unsafe dan kategori “social engineering” (mencoba mengelabui pengunjung agar membagikan info pribadi atau mengunduh software). Pemeriksaan repo pada branch audit menemukan aplikasi statis, tanpa `eval`/`new Function`/redirect/script eksternal di halaman utama; fungsi lokal memang mempunyai field password PDF/sertifikat dan pemrosesan file. Itu bukan bukti cukup untuk menyebut deteksi false-positive, maka jangan minta review sebelum pemilik melihat URL contoh di Search Console.
+
+Hardening yang diterapkan: `_config.yml` mengecualikan `tools/`, `docs/`, fixture P12 test-only, PDF hasil audit, screenshot, dan harness dari artifact Jekyll GitHub Pages. Folder tersebut tidak diperlukan runtime. GitHub Pages API mengonfirmasi deploy memakai mode legacy/Jekyll dari root branch `main`, sehingga exclusion ini relevan setelah perubahan masuk `main`. Tidak menghapus file dari repo sumber.
+
+**Batasan/aksi pemilik:** kode tidak dapat menghapus listing Safe Browsing. Periksa Google Search Console → Security issues untuk URL contoh dan temuan; audit/bersihkan URL yang disebut. Jika semuanya bersih atau listing keliru, pemilik property perlu mengajukan Security Review di Search Console dan menjelaskan perubahan. Ulangi pengecekan Google Transparency Report setelah review. Akses API GitHub untuk Code Scanning/Secret Scanning tidak diizinkan pada sesi ini, dan Jekyll lokal tidak tersedia; status build Pages harus diperiksa setelah deploy.
+
 # Audit OCR scan padat/noisy — 2026-11-22
 
 Screenshot pengguna memperlihatkan halaman scan sebagai gambar penuh (tanpa

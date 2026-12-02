@@ -1,0 +1,10 @@
+# GitHub Pages (legacy/Jekyll): only ship the runtime app and required assets.
+# Keep test certificates, fixtures, generated audit PDFs, screenshots and harnesses
+# in the source repository but out of the public website build.
+exclude:
+  - AUDIT.md
+  - README.md
+  - docs/
+  - tools/
+  - .gitignore
+  - .gitattributes
