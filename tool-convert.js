@@ -239,6 +239,188 @@
     const doc = parseXml(xml);
     const body = doc.getElementsByTagNameNS("*", "body")[0] || doc.documentElement;
     const blocks = [];
+    const lname = (n) => (n.localName || n.nodeName || "").toLowerCase();
+    const childEl = (node, name) => {
+      if (!node) return null;
+      for (const c of node.childNodes) {
+        if (c.nodeType === 1 && lname(c) === name) return c;
+      }
+      return null;
+    };
+    const attrW = (el, name) =>
+      el ? (el.getAttribute("w:" + name) || el.getAttribute(name) || "") : "";
+
+    /* ---------- tema font (minor/major) ---------- */
+    const themeFonts = { minor: null, major: null };
+    const themeXml = await xmlOf(zip, "word/theme/theme1.xml");
+    if (themeXml) {
+      try {
+        const td = parseXml(themeXml);
+        for (const part of ["minorFont", "majorFont"]) {
+          const fe = td.getElementsByTagNameNS("*", part)[0];
+          const latin = fe ? fe.getElementsByTagNameNS("*", "latin")[0] : null;
+          const tf = latin ? (latin.getAttribute("typeface") || "") : "";
+          if (tf) themeFonts[part === "minorFont" ? "minor" : "major"] = tf;
+        }
+      } catch (_) { /* tema tidak wajib */ }
+    }
+
+    /* ---------- gaya & bawaan dokumen ---------- */
+    const fontNameOf = (fontsEl) => {
+      if (!fontsEl) return null;
+      const g = (n) => fontsEl.getAttribute("w:" + n) || fontsEl.getAttribute(n) || "";
+      const themeName = (v) =>
+        v === "minorHAnsi" ? themeFonts.minor : v === "majorHAnsi" ? themeFonts.major : "";
+      return g("ascii") || g("hAnsi") || themeName(g("asciiTheme")) ||
+        themeName(g("hAnsiTheme")) || g("eastAsia") || g("cs") || null;
+    };
+    const parseRPr = (rpr) => {
+      const o = {};
+      if (!rpr) return o;
+      const sz = childEl(rpr, "sz");
+      if (sz) {
+        const v = parseFloat(attrW(sz, "val"));
+        if (v > 0) o.size = v / 2;
+      }
+      for (const [elName, key] of [["b", "bold"], ["i", "italic"]]) {
+        const e = childEl(rpr, elName);
+        if (e) {
+          const v = attrW(e, "val");
+          o[key] = !(v === "0" || v === "false" || v === "off");
+        }
+      }
+      const fonts = childEl(rpr, "rfonts");
+      if (fonts) {
+        const f = fontNameOf(fonts);
+        if (f) o.font = f;
+      }
+      const col = childEl(rpr, "color");
+      if (col) {
+        const v = attrW(col, "val");
+        if (/^[0-9A-Fa-f]{6}$/.test(v || "")) o.color = v;
+      }
+      return o;
+    };
+    const parsePPr = (ppr) => {
+      const o = {};
+      if (!ppr) return o;
+      const jc = childEl(ppr, "jc");
+      if (jc) o.jc = attrW(jc, "val") || "";
+      const sp = childEl(ppr, "spacing");
+      if (sp) {
+        const before = parseFloat(attrW(sp, "before"));
+        const after = parseFloat(attrW(sp, "after"));
+        if (Number.isFinite(before)) o.before = before / 20;
+        if (Number.isFinite(after)) o.after = after / 20;
+        const line = parseFloat(attrW(sp, "line"));
+        const rule = attrW(sp, "lineRule") || "auto";
+        if (Number.isFinite(line) && line > 0) {
+          o.line = rule === "auto" ? { mult: line / 240 } : { pt: line / 20, rule };
+        }
+      }
+      const ol = childEl(ppr, "outlineLvl");
+      if (ol) {
+        const v = parseInt(attrW(ol, "val"), 10);
+        if (Number.isFinite(v)) o.outlineLvl = v;
+      }
+      if (childEl(ppr, "pagebreakbefore")) o.pageBreakBefore = true;
+      return o;
+    };
+
+    /* Satu elemen sectPr -> properti seksi (ukuran halaman,
+       margin dalam pt, dan jenis jeda seksi). Dipakai untuk
+       sectPr terakhir dokumen maupun sectPr di dalam pPr
+       paragraf (penanda akhir sebuah seksi di Word). */
+    const parseSectPr = (sectEl) => {
+      const pgSz = childEl(sectEl, "pgsz");
+      const pgMar = childEl(sectEl, "pgmar");
+      const tp = childEl(sectEl, "type");
+      let pageW = pgSz ? parseFloat(attrW(pgSz, "w")) / 20 : 0;
+      let pageH = pgSz ? parseFloat(attrW(pgSz, "h")) / 20 : 0;
+      if ((attrW(pgSz, "orient") || "") === "landscape" && pageW > 0 && pageW < pageH) {
+        const t = pageW; pageW = pageH; pageH = t;
+      }
+      const marVal = (name) => {
+        const v = pgMar ? parseFloat(attrW(pgMar, name)) : NaN;
+        return Number.isFinite(v) ? v / 20 : null;
+      };
+      return {
+        pageW: pageW > 0 ? pageW : 0,
+        pageH: pageH > 0 ? pageH : 0,
+        marginTop: marVal("top"),
+        marginBottom: marVal("bottom"),
+        marginLeft: marVal("left"),
+        marginRight: marVal("right"),
+        sectType: tp ? (attrW(tp, "val") || "nextPage") : "nextPage",
+      };
+    };
+
+    const styles = new Map();
+    let defR = {}, defP = {}, defaultParaStyleId = "";
+    const stylesXml = await xmlOf(zip, "word/styles.xml");
+    if (stylesXml) {
+      try {
+        const sd = parseXml(stylesXml);
+        const dd = sd.getElementsByTagNameNS("*", "docdefaults")[0];
+        if (dd) {
+          const rDef = childEl(dd, "rprdefault");
+          const pDef = childEl(dd, "pprdefault");
+          defR = parseRPr(rDef ? childEl(rDef, "rpr") : null);
+          defP = parsePPr(pDef ? childEl(pDef, "ppr") : null);
+        }
+        for (const st of sd.getElementsByTagNameNS("*", "style")) {
+          const id = attrW(st, "styleid");
+          if (!id) continue;
+          const basedEl = childEl(st, "basedon");
+          styles.set(id, {
+            basedOn: basedEl ? attrW(basedEl, "val") : "",
+            rPr: parseRPr(childEl(st, "rpr")),
+            pPr: parsePPr(childEl(st, "ppr")),
+          });
+          if (attrW(st, "default") === "1" && attrW(st, "type") === "paragraph") {
+            defaultParaStyleId = id;
+          }
+        }
+      } catch (_) { /* gaya tidak wajib */ }
+    }
+    const styleCache = new Map();
+    const resolveStyle = (id, seen) => {
+      if (!id) return { r: {}, p: {} };
+      if (styleCache.has(id)) return styleCache.get(id);
+      seen = seen || new Set();
+      if (seen.has(id)) return { r: {}, p: {} };
+      seen.add(id);
+      const st = styles.get(id);
+      if (!st) return { r: {}, p: {} };
+      const base = resolveStyle(st.basedOn, seen);
+      const out = {
+        r: Object.assign({}, base.r, st.rPr),
+        p: Object.assign({}, base.p, st.pPr),
+      };
+      styleCache.set(id, out);
+      return out;
+    };
+
+    /* Teks polos sebuah node (untuk cadangan dan perataan sel). */
+    const nodeText = (node) => {
+      let out = "";
+      const jalan = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType !== 1) continue;
+          const tg = lname(c);
+          if (tg === "t") out += c.textContent || "";
+          else if (tg === "tab" || tg === "br" || tg === "cr") out += " ";
+          else if (tg === "instrtext" || tg === "deltext" || tg === "del") { /* lewati */ }
+          else {
+            if (tg === "p" || tg === "tr" || tg === "tc") out += " ";
+            jalan(c);
+            if (tg === "p" || tg === "tr" || tg === "tc") out += " ";
+          }
+        }
+      };
+      jalan(node);
+      return out.replace(/\s+/g, " ").trim();
+    };
 
     /* Peta rId -> berkas media untuk gambar tertanam (a:blip). */
     const rels = new Map();
@@ -263,52 +445,160 @@
       }
       return out;
     };
-    const lname = (n) => (n.localName || n.nodeName || "").toLowerCase();
 
-    /* Teks sebuah paragraf/sel: semua w:t (dan a:t pada kotak teks
-       DrawingML) dalam urutan dokumen. w:tab/w:br/w:cr menjadi spasi
-       supaya kata dari run berbeda tidak menempel, dan batas
-       paragraf/baris/sel bersarang juga menjadi spasi. Kode field
-       (instrText) dan teks coretan (delText) tidak ikut dibaca. */
-    const nodeText = (node) => {
-      let out = "";
+    /* Teks + penanda page-break dari satu run. */
+    const runText = (run) => {
+      let out = "", pageBreak = false;
       const jalan = (n) => {
         for (const c of n.childNodes) {
-          if (c.nodeType === 3) { out += c.textContent; continue; }
           if (c.nodeType !== 1) continue;
           const tg = lname(c);
+          if (tg === "instrtext" || tg === "deltext" || tg === "del") continue;
           if (tg === "t") out += c.textContent || "";
-          else if (tg === "tab" || tg === "br" || tg === "cr") out += " ";
-          else if (tg === "instrtext" || tg === "deltext" || tg === "del") { /* lewati */ }
-          else {
-            if (tg === "p" || tg === "tr" || tg === "tc") out += " ";
-            jalan(c);
-            if (tg === "p" || tg === "tr" || tg === "tc") out += " ";
-          }
+          else if (tg === "tab") out += " ";
+          else if (tg === "br") {
+            if ((attrW(c, "type") || c.getAttribute("type") || "") === "page") pageBreak = true;
+            else out += " ";
+          } else if (tg === "cr") out += " ";
+          else jalan(c);
         }
       };
-      jalan(node);
-      return out.replace(/\s+/g, " ").trim();
+      jalan(run);
+      return { text: out, pageBreak };
     };
 
-    const headingOf = (p) => {
-      const styleEl = p.getElementsByTagNameNS("*", "pStyle")[0];
-      const styleVal = styleEl ? (styleEl.getAttribute("w:val") || "") : "";
-      const m = /Heading\s*(\d)/i.exec(styleVal) || /Judul\s*(\d)/i.exec(styleVal);
-      if (m) return Number(m[1]);
-      const ol = p.getElementsByTagNameNS("*", "outlineLvl")[0];
-      if (ol) {
-        const v = Number(ol.getAttribute("w:val"));
-        if (Number.isFinite(v)) return v + 1;
+    /* Informasi lengkap satu paragraf: segmen berformat, perataan,
+       spasi sebelum/sesudah, jarak baris, dan jeda halaman. */
+    const paraInfo = (p) => {
+      const ppr = childEl(p, "ppr");
+      const pStyleEl = ppr ? childEl(ppr, "pstyle") : null;
+      const pStyleVal = pStyleEl ? attrW(pStyleEl, "val") : "";
+      const st = resolveStyle(pStyleVal || defaultParaStyleId);
+      const pDirect = parsePPr(ppr);
+      const para = Object.assign({}, defP, st.p, pDirect);
+      const markR = ppr ? parseRPr(childEl(ppr, "r")) : {};
+      const baseR = Object.assign({}, defR, st.r, markR);
+
+      const runs = [];
+      const collectRuns = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType !== 1) continue;
+          const tg = lname(c);
+          if (tg === "r") { runs.push(c); continue; }
+          if (tg === "ppr" || tg === "instrtext" || tg === "deltext" || tg === "del") continue;
+          collectRuns(c);
+        }
+      };
+      collectRuns(p);
+
+      const segs = [];
+      let breakBefore = !!pDirect.pageBreakBefore, breakAfter = false;
+      for (const run of runs) {
+        const { text, pageBreak } = runText(run);
+        if (pageBreak) {
+          if (segs.some((s) => s.t.trim())) breakAfter = true;
+          else breakBefore = true;
+        }
+        if (!text) continue;
+        const rPrEl = childEl(run, "rpr");
+        const r = parseRPr(rPrEl);
+        if (rPrEl) {
+          /* Atribut DrawingML (a:rPr): sz dalam 1/100 pt, b/i = 1/0. */
+          const szA = parseFloat(rPrEl.getAttribute("sz") || "");
+          if (r.size == null && szA > 0) r.size = szA / 100;
+          if (r.bold == null && rPrEl.hasAttribute("b")) r.bold = rPrEl.getAttribute("b") === "1";
+          if (r.italic == null && rPrEl.hasAttribute("i")) r.italic = rPrEl.getAttribute("i") === "1";
+          const latin = childEl(rPrEl, "latin");
+          if (!r.font && latin) {
+            const tf = latin.getAttribute("typeface") || "";
+            if (tf) r.font = tf;
+          }
+        }
+        const m = Object.assign({}, baseR, r);
+        segs.push({
+          t: text,
+          size: m.size || 11,
+          bold: !!m.bold,
+          italic: !!m.italic,
+          font: m.font || null,
+          color: m.color || null,
+        });
       }
-      return 0;
+      if (!segs.length) {
+        const t = nodeText(p);
+        if (t) {
+          segs.push({
+            t, size: baseR.size || 11, bold: !!baseR.bold,
+            italic: !!baseR.italic, font: baseR.font || null, color: baseR.color || null,
+          });
+        }
+      }
+
+      let heading = 0;
+      const hm = /Heading\s*(\d)/i.exec(pStyleVal) || /Judul\s*(\d)/i.exec(pStyleVal);
+      if (hm) heading = parseInt(hm[1], 10);
+      else if (Number.isFinite(para.outlineLvl)) heading = para.outlineLvl + 1;
+
+      const sectEl = ppr ? childEl(ppr, "sectpr") : null;
+      return {
+        type: "p",
+        sectEnd: sectEl ? parseSectPr(sectEl) : null,
+        text: segs.map((s) => s.t).join(""),
+        segments: segs,
+        jc: para.jc || "",
+        before: para.before || 0,
+        after: para.after || 0,
+        line: para.line || null,
+        size: baseR.size || 11,
+        heading: Math.min(6, heading || 0),
+        breakBefore, breakAfter,
+      };
     };
 
-    /* Baris tabel: hanya tr milik tabel ini (bukan tabel bersarang
-       di dalam sel), dan selnya hanya tc anak langsung. Isi sel
-       tetap dibaca utuh lewat nodeText (termasuk tabel bersarang
-       yang teksnya diratakan ke dalam sel). */
-    const tableRows = (tbl) => {
+    /* Tabel: lebar kolom dari tblGrid, arsiran & margin sel dari
+       tcPr, dan paragraf-paragraf tiap sel dengan formatnya. */
+    const tableInfo = (tbl) => {
+      const widths = [];
+      const grid = childEl(tbl, "tblgrid");
+      if (grid) {
+        for (const g of grid.childNodes) {
+          if (g.nodeType === 1 && lname(g) === "gridcol") {
+            const v = parseFloat(attrW(g, "w"));
+            widths.push(v > 0 ? v / 20 : 0);
+          }
+        }
+      }
+      const synthPara = (text) => ({
+        type: "p", text,
+        segments: text ? [{
+          t: text, size: defR.size || 11, bold: !!defR.bold,
+          italic: !!defR.italic, font: defR.font || null, color: defR.color || null,
+        }] : [],
+        jc: "", before: 0, after: 0, line: null, size: defR.size || 11,
+        heading: 0, breakBefore: false, breakAfter: false,
+      });
+      const cellParas = (tc) => {
+        const out = [];
+        const jalan = (n) => {
+          for (const c of n.childNodes) {
+            if (c.nodeType !== 1) continue;
+            const tg = lname(c);
+            if (tg === "p") { out.push(paraInfo(c)); continue; }
+            if (tg === "tbl") {
+              const texts = [];
+              for (const pp of c.getElementsByTagNameNS("*", "p")) texts.push(nodeText(pp));
+              const flat = texts.join(" ").replace(/\s+/g, " ").trim();
+              if (flat) out.push(synthPara(flat));
+              continue;
+            }
+            jalan(c);
+          }
+        };
+        jalan(tc);
+        if (!out.length) out.push(synthPara(""));
+        return out;
+      };
+
       const rowEls = [];
       const cariTr = (n) => {
         for (const c of n.childNodes) {
@@ -320,15 +610,41 @@
         }
       };
       cariTr(tbl);
+
       const rows = [];
+      const rowFlags = [];
       for (const tr of rowEls) {
+        const trPr = childEl(tr, "trpr");
+        rowFlags.push({
+          cantSplit: !!childEl(trPr, "cantsplit"),
+          tblHeader: !!childEl(trPr, "tblheader"),
+        });
         const cells = [];
         for (const c of tr.childNodes) {
-          if (c.nodeType === 1 && lname(c) === "tc") cells.push(nodeText(c));
+          if (c.nodeType !== 1 || lname(c) !== "tc") continue;
+          const tcPr = childEl(c, "tcpr");
+          let fill = null;
+          const shd = tcPr ? childEl(tcPr, "shd") : null;
+          if (shd) {
+            const v = attrW(shd, "fill");
+            if (/^[0-9A-Fa-f]{6}$/.test(v || "")) fill = v;
+          }
+          const mar = {};
+          const tcMar = tcPr ? childEl(tcPr, "tcmar") : null;
+          if (tcMar) {
+            for (const side of ["top", "left", "bottom", "right"]) {
+              const e = childEl(tcMar, side);
+              if (e) {
+                const v = parseFloat(attrW(e, "w"));
+                if (Number.isFinite(v)) mar[side] = v / 20;
+              }
+            }
+          }
+          cells.push({ paras: cellParas(c), fill, mar });
         }
         if (cells.length) rows.push(cells);
       }
-      return rows;
+      return { type: "table", rows, colWidths: widths, rowFlags };
     };
 
     /* Berjalan rekursif menuruni seluruh isi body dalam urutan
@@ -336,58 +652,54 @@
        kotak teks w:txbxContent, AlternateContent/Choice, ins,
        smartTag, customXml, dst.) diturunkan isinya; hanya w:tbl dan
        w:p yang menjadi blok. Cabang Fallback pada AlternateContent
-       dilewati karena isinya duplikat dari Choice. Cara lama hanya
-       membaca anak langsung body, sehingga isi yang dibungkus Word
-       hilang diam-diam dan hasil PDF berhenti di tengah dokumen. */
+       dipakai hanya bila Choice-nya tidak berisi teks. */
     const jalanBlok = (node, out) => {
       for (const c of node.childNodes) {
         if (c.nodeType !== 1) continue;
         const tg = lname(c);
-        /* Fallback hanya dibaca lewat induk AlternateContent di
-           bawah (bila Choice-nya tidak berisi teks). */
         if (tg === "fallback") continue;
         if (tg === "alternatecontent") {
-          /* Kotak teks/gambar Word disimpan sebagai pasangan
-             Choice (DrawingML) + Fallback (VML). Umumnya teks ada
-             di Choice, tetapi ada dokumen yang Choice-nya hanya
-             berisi gambar dan teks aslinya hanya berada di
-             Fallback — melewatkan Fallback begitu saja membuat
-             bagian dokumen itu hilang seluruhnya. Jadi: baca
-             Choice dulu; hanya bila tidak ada isi teks sama
-             sekali, pakai Fallback. Urutan dan duplikasi tetap
-             terjaga. */
           const choice = [...c.childNodes].find(
             (n) => n.nodeType === 1 && lname(n) === "choice");
           const fallback = [...c.childNodes].find(
             (n) => n.nodeType === 1 && lname(n) === "fallback");
           const tmp = [];
           if (choice) jalanBlok(choice, tmp);
-          const adaIsi = tmp.some((b) => b.type === "table"
-            ? b.rows.length
-            : (b.text || "").trim());
+          const adaIsi = tmp.some((b) => b.type === "image"
+            ? true
+            : b.type === "table" ? b.rows.length : (b.text || "").trim());
           if (adaIsi) out.push(...tmp);
           else if (fallback) jalanBlok(fallback, out);
           continue;
         }
         if (tg === "tbl") {
-          const rows = tableRows(c);
-          if (rows.length) out.push({ type: "table", rows });
+          const t = tableInfo(c);
+          if (t.rows.length) out.push(t);
           continue;
         }
         if (tg === "p") {
-          out.push({
-            type: "p",
-            text: nodeText(c),
-            heading: Math.min(6, headingOf(c)),
-          });
+          const info = paraInfo(c);
+          out.push(info);
           /* Gambar yang tertanam pada paragraf (logo, tangkapan
              halaman jurnal, foto, dsb.) ikut disalin sebagai blok
-             gambar — tanpa ini seluruh isi bergambar dokumen
-             hilang dari hasil konversi. */
-          for (const rid of blipEmbeds(c)) {
-            const path = rels.get(rid);
-            const entry = path ? zip.file(path) : null;
-            if (entry) out.push({ type: "image", entry });
+             gambar dengan ukuran & perataan aslinya. */
+          const embeds = blipEmbeds(c);
+          if (embeds.length) {
+            const extents = [...c.getElementsByTagNameNS("*", "extent")];
+            embeds.forEach((rid, i) => {
+              const path = rels.get(rid);
+              const entry = path ? zip.file(path) : null;
+              if (!entry) return;
+              const ext = extents[i] || null;
+              const wPt = ext ? parseFloat(attrW(ext, "cx")) / 12700 : 0;
+              const hPt = ext ? parseFloat(attrW(ext, "cy")) / 12700 : 0;
+              out.push({
+                type: "image", entry,
+                wPt: wPt > 0 ? wPt : 0,
+                hPt: hPt > 0 ? hPt : 0,
+                jc: info.jc || "",
+              });
+            });
           }
           continue;
         }
@@ -395,8 +707,24 @@
       }
     };
     jalanBlok(body, blocks);
+
+    /* Ukuran halaman & margin dari sectPr terakhir (pgSz/pgMar
+       dalam dxa; 20 dxa = 1 pt). Blok ini dibaca writeFlowDoc
+       untuk meniru Save As PDF Word; blok lain tidak terpengaruh. */
+    try {
+      let sectEl = null;
+      for (const el of doc.getElementsByTagNameNS("*", "*")) {
+        if (lname(el) === "sectpr") sectEl = el;
+      }
+      if (sectEl) {
+        blocks.push(Object.assign({ type: "sectPr" }, parseSectPr(sectEl)));
+      }
+    } catch (_) { /* sectPr tidak wajib */ }
     return blocks;
   }
+
+
+
 
 
   /* --- PPTX -> PDF --- */
@@ -485,154 +813,419 @@
 
   /* --- PDF berisi teks bergaya --- */
   async function writeFlowDoc(doc, blocks, opts) {
-    const pageW = C.A4.w, pageH = C.A4.h;
-    const margin = (Number(opts.margin) || 18) * MM;
-    const maxW = pageW - margin * 2;
-    const font = await fontFor(doc, "Helvetica");
-    const bold = await fontFor(doc, "HelveticaBold");
+    opts = opts || {};
+    /* Dokumen Word dapat terdiri atas beberapa seksi (sectPr),
+       masing-masing dengan ukuran halaman & margin sendiri —
+       misalnya cover A4 potret, tabel A4 lanskap, lalu gambar
+       A4 potret. Urutan seksi diambil dari sectEnd tiap paragraf
+       (sectPr di dalam pPr menutup seksi yang berakhir di
+       paragraf itu) dan sectPr terakhir dokumen (seksi
+       penutup). Field margin dari alat hanya dipakai bila
+       seksi tidak menyertakan pgMar. */
+    const uiMargin = (Number(opts.margin) || 18) * MM;
+    const sectList = [];
+    for (const b of blocks || []) {
+      if (b && b.type === "p" && b.sectEnd) sectList.push(b.sectEnd);
+    }
+    const finalSect = [...(blocks || [])].filter((b) => b && b.type === "sectPr").pop() || null;
+    if (finalSect) sectList.push(finalSect);
+    if (!sectList.length) sectList.push(null);
+    let secIdx = 0;
+    let pageW = C.A4.w, pageH = C.A4.h;
+    let marginL = uiMargin, marginR = uiMargin, marginT = uiMargin, marginB = uiMargin;
+    let maxW = pageW - marginL - marginR;
+    let usableH = pageH - marginT - marginB;
+    const applySection = (s) => {
+      pageW = (s && s.pageW) || opts.pageW || C.A4.w;
+      pageH = (s && s.pageH) || opts.pageH || C.A4.h;
+      marginL = (s && s.marginLeft != null) ? s.marginLeft : uiMargin;
+      marginR = (s && s.marginRight != null) ? s.marginRight : uiMargin;
+      marginT = (s && s.marginTop != null) ? s.marginTop : uiMargin;
+      marginB = (s && s.marginBottom != null) ? s.marginBottom : uiMargin;
+      if (opts.marginPt) marginL = marginR = marginT = marginB = opts.marginPt;
+      maxW = pageW - marginL - marginR;
+      usableH = pageH - marginT - marginB;
+    };
+    applySection(sectList[0]);
     const hitam = C.rgb(0, 0, 0);
     let page = doc.addPage([pageW, pageH]);
-    let y = pageH - margin;
+    let y = pageH - marginT;
 
-    const newPage = () => { page = doc.addPage([pageW, pageH]); y = pageH - margin; };
+    const newPage = () => { page = doc.addPage([pageW, pageH]); y = pageH - marginT; };
+    const diPuncak = () => (pageH - marginT - y) < 0.5;
 
-    /* Bungkus teks menjadi baris-baris selebar `width`. Kata yang
-       lebih panjang dari satu baris dipotong per karakter supaya
-       tidak ada isi yang hilang. */
-    const wrapLines = (text, size, f, width) => {
-      const out = [];
-      const lebar = (t) => {
-        try { return f.widthOfTextAtSize(t, size); } catch (_) { return t.length * size * 0.5; }
+    /* ---- font standar menurut keluarga/bentuk segmen ---- */
+    const STD = {
+      Times: ["TimesRoman", "TimesRomanBold", "TimesRomanItalic", "TimesRomanBoldItalic"],
+      Helvetica: ["Helvetica", "HelveticaBold", "HelveticaOblique", "HelveticaBoldOblique"],
+      Courier: ["Courier", "CourierBold", "CourierOblique", "CourierBoldOblique"],
+    };
+    const fontCache = new Map();
+    const stdName = (seg) => {
+      const f = String((seg && seg.font) || "").toLowerCase();
+      const base = /courier|mono|consolas/.test(f) ? "Courier"
+        : /times|roman|serif|georgia|garamond|book|century|cambria/.test(f) ? "Times"
+        : "Helvetica";
+      const idx = seg && seg.bold && seg.italic ? 3 : seg && seg.bold ? 1 : seg && seg.italic ? 2 : 0;
+      return (STD[base] || STD.Helvetica)[idx];
+    };
+    const loadFont = async (seg) => {
+      const name = stdName(seg);
+      if (!fontCache.has(name)) fontCache.set(name, await fontFor(doc, name));
+      return fontCache.get(name);
+    };
+    const segFont = (seg) => fontCache.get(stdName(seg)) || null;
+    const segColor = (seg) =>
+      seg && seg.color ? C.parseColor("#" + seg.color, hitam) : hitam;
+
+    const widthOf = (t, seg) => {
+      const size = (seg && seg.size) || 11;
+      const f = segFont(seg);
+      try { return f ? f.widthOfTextAtSize(t, size) : t.length * size * 0.5; }
+      catch (_) { return t.length * size * 0.5; }
+    };
+    const segSize = (seg) => (seg && seg.size) || 11;
+    const spaceOf = (seg) => widthOf(" ", seg);
+
+    const lineHeightOf = (maxSize, line) => {
+      const single = maxSize * 1.15;
+      if (!line) return single;
+      if (line.pt) return line.rule === "exact" ? Math.max(line.pt, 1) : Math.max(single, line.pt);
+      if (line.mult) return single * line.mult;
+      return single;
+    };
+
+    /* Pecah segmen berformat menjadi kata-kata bertoken, lalu
+       bungkus greedy selebar `width`. Kata yang lebih panjang
+       dari satu baris dipotong per karakter. */
+    const wrapTokens = (segs, width, lineSpec) => {
+      const toks = [];
+      for (const s of segs || []) {
+        for (const w of sanitizePdfText(s.t || "").split(/\s+/)) {
+          if (w) toks.push({ t: w, seg: s });
+        }
+      }
+      const lines = [];
+      let cur = { parts: [], width: 0, size: 0 };
+      const flush = () => {
+        if (cur.parts.length) {
+          cur.h = lineHeightOf(cur.size || 11, lineSpec);
+          lines.push(cur);
+        }
+        cur = { parts: [], width: 0, size: 0 };
       };
-      const potongKata = (word) => {
-        let rest = word;
+      const chunkWord = (tok) => {
+        let rest = tok.t;
         while (rest) {
-          let ambil = rest.length;
-          while (ambil > 1 && lebar(rest.slice(0, ambil)) > width) ambil--;
-          out.push(rest.slice(0, ambil));
-          rest = rest.slice(ambil);
+          let take = rest.length;
+          while (take > 1 && widthOf(rest.slice(0, take), tok.seg) > width) take--;
+          const part = { t: rest.slice(0, take), seg: tok.seg };
+          lines.push({
+            parts: [part], width: widthOf(part.t, tok.seg),
+            size: segSize(tok.seg), h: lineHeightOf(segSize(tok.seg), lineSpec),
+          });
+          rest = rest.slice(take);
         }
       };
-      for (const word of sanitizePdfText(text).split(/\s+/).filter(Boolean)) {
-        const last = out[out.length - 1];
-        const test = last ? last + " " + word : word;
-        if (lebar(test) <= width) {
-          if (last) out[out.length - 1] = test; else out.push(test);
-        } else if (lebar(word) <= width) {
-          out.push(word);
-        } else {
-          potongKata(word);
+      for (const tok of toks) {
+        const ww = widthOf(tok.t, tok.seg);
+        if (cur.parts.length && cur.width + spaceOf(tok.seg) + ww > width) flush();
+        if (!cur.parts.length && ww > width) { chunkWord(tok); continue; }
+        if (cur.parts.length) cur.width += spaceOf(tok.seg);
+        cur.parts.push(tok);
+        cur.width += ww;
+        cur.size = Math.max(cur.size, segSize(tok.seg));
+      }
+      flush();
+      return lines;
+    };
+
+    /* Gambar satu baris pada puncak `y` (global) sesuai perataan.
+       Bila justify dan bukan baris terakhir, ruang sisa dibagi
+       rata antar-kata seperti Word. */
+    const drawLine = (line, x0, width, jc, isLast) => {
+      if (!line.parts.length) return;
+      let x = x0;
+      const align = String(jc || "left").toLowerCase();
+      if (align === "center") x = x0 + Math.max(0, (width - line.width) / 2);
+      else if (align === "right") x = x0 + Math.max(0, width - line.width);
+      const justify = (align === "both" || align === "distributed") && !isLast && line.parts.length > 1;
+      const gap = justify ? Math.max(0, (width - line.width) / (line.parts.length - 1)) : 0;
+      const baseline = y - line.size;
+      for (const part of line.parts) {
+        const f = segFont(part.seg);
+        if (f) {
+          page.drawText(part.t, {
+            x, y: baseline, size: segSize(part.seg), font: f, color: segColor(part.seg),
+          });
         }
+        x += widthOf(part.t, part.seg) + (justify ? gap : spaceOf(part.seg));
       }
-      return out;
     };
 
-    const writeLine = (text, size, isBold) => {
-      const f = isBold ? bold : font;
-      const lines = wrapLines(text, size, f, maxW);
-      if (!lines.length) { y -= size * 0.6; return; }
-      const h = size * 1.35;
-      for (const line of lines) {
-        if (y - h < margin) newPage();
-        page.drawText(line, { x: margin, y: y - size, size, font: f, color: hitam });
+    const writePara = async (b) => {
+      const segs = (b.segments && b.segments.length) ? b.segments
+        : (b.text ? [{
+            t: b.text,
+            size: b.heading ? Math.max(12, 20 - (b.heading - 1) * 3) : 10.5,
+            bold: !!b.heading, italic: false, font: null, color: null,
+          }] : []);
+      for (const s of segs) await loadFont(s);
+      if (b.breakBefore && !diPuncak()) newPage();
+      const before = b.before || 0, after = b.after || 0;
+      const baseSize = segs.length ? Math.max(...segs.map(segSize)) : (b.size || 11);
+      if (before) {
+        if (y - before < marginB + baseSize && !diPuncak()) newPage();
+        y -= before;
+      }
+      const lines = wrapTokens(segs, maxW, b.line || null);
+      if (!lines.length) {
+        const h = lineHeightOf(baseSize, b.line || null);
+        if (y - h < marginB) newPage();
         y -= h;
+      } else {
+        lines.forEach((ln, idx) => {
+          if (y - ln.h < marginB) newPage();
+          drawLine(ln, marginL, maxW, b.jc || "left", idx === lines.length - 1);
+          y -= ln.h;
+        });
       }
+      if (after) y -= after;
+      if (b.breakAfter) newPage();
     };
 
-    /* Tabel: isi sel dibungkus menjadi beberapa baris (tidak lagi
-       dipotong per karakter), tinggi baris mengikuti sel tertinggi,
-       dan baris yang lebih tinggi dari sisa halaman — atau lebih
-       tinggi dari satu halaman penuh — digambar terbelah antar
-       halaman tanpa menghilangkan isinya. */
-    const writeTable = (rows) => {
-      if (!rows || !rows.length) return;
-      const cols = Math.max(...rows.map((r) => r.length));
-      if (!(cols > 0)) return;
-      const size = 9, lh = size * 1.35, pad = 3;
-      const cw = maxW / cols;
-      const usableH = pageH - margin * 2;
-      for (const r of rows) {
-        const selLines = [];
-        for (let i = 0; i < cols; i++) selLines.push(wrapLines(r[i] || "", size, font, cw - 4));
-        const nLines = Math.max(1, ...selLines.map((l) => l.length));
-        const rowH = nLines * lh + pad * 2;
-        if (rowH <= usableH && y - rowH < margin) newPage();
-        let done = 0;
-        while (done < nLines) {
-          const fit = Math.floor((y - margin - pad * 2) / lh);
-          if (fit < 1) { newPage(); continue; }
-          const take = Math.min(nLines - done, fit);
-          const chunkH = take * lh + pad * 2;
-          for (let i = 0; i < cols; i++) {
-            const x0 = margin + i * cw;
-            page.drawRectangle({
-              x: x0, y: y - chunkH, width: cw, height: chunkH,
-              borderColor: C.rgb(0.75, 0.75, 0.75), borderWidth: 0.5,
-            });
-            const cellLines = selLines[i].slice(done, done + take);
-            for (let k = 0; k < cellLines.length; k++) {
-              page.drawText(cellLines[k], {
-                x: x0 + 2, y: y - pad - size - k * lh, size, font, color: hitam,
+    /* Tabel: lebar kolom mengikuti tblGrid (diskalakan ke lebar
+       teks), sel dibungkus per paragraf dengan margin selnya.
+       Baris cantSplit tidak terbelah antarhalaman (pindah utuh
+       ke halaman berikutnya bila muat satu halaman), dan baris
+       tblHeader diulang di puncak setiap halaman lanjutan —
+       sama seperti di Word. Baris yang lebih tinggi dari satu
+       halaman penuh tetap digambar terbelah supaya isinya
+       tidak hilang. */
+    const writeTable = async (tb) => {
+      const rows = tb.rows || [];
+      if (!rows.length) return;
+      const ncols = Math.max(1, ...rows.map((r) => r.length));
+      let colW = (tb.colWidths && tb.colWidths.length === ncols && tb.colWidths.every((w) => w > 0))
+        ? tb.colWidths.slice() : null;
+      if (!colW) {
+        colW = Array(ncols).fill(maxW / ncols);
+      } else {
+        const total = colW.reduce((a, c) => a + c, 0);
+        const scale = maxW / total;
+        colW = colW.map((w) => w * scale);
+      }
+
+      /* Semua baris dibungkus dan diukur lebih dulu. */
+      const prepared = [];
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const row = rows[rIdx];
+        const cells = [];
+        for (let i = 0; i < ncols; i++) {
+          const cell = row[i];
+          const mar = (cell && cell.mar) || {};
+          const padL = mar.left != null ? mar.left : 6;
+          const padR = mar.right != null ? mar.right : 6;
+          const padT = mar.top != null ? mar.top : 2;
+          const padB = mar.bottom != null ? mar.bottom : 2;
+          const paras = (cell && cell.paras) ? cell.paras
+            : [{
+                segments: [{
+                  t: String(cell == null ? "" : (cell.t !== undefined ? cell.t : cell)),
+                  size: 9, bold: false, italic: false, font: null, color: null,
+                }],
+                jc: "", before: 0, after: 0, line: null, size: 9,
+              }];
+          for (const pa of paras) for (const s of (pa.segments || [])) await loadFont(s);
+          const availW = Math.max(10, colW[i] - padL - padR);
+          const lines = [];
+          for (const pa of paras) {
+            const segs = (pa.segments && pa.segments.length) ? pa.segments
+              : [{ t: pa.text || "", size: pa.size || 9, bold: false, italic: false, font: null, color: null }];
+            if (pa.before) {
+              lines.push({ parts: [], width: 0, size: segSize(segs[0]), h: pa.before });
+            }
+            const lns = wrapTokens(segs, availW, pa.line || null);
+            if (!lns.length) {
+              lines.push({
+                parts: [], width: 0, size: pa.size || 10,
+                h: lineHeightOf(pa.size || 10, pa.line || null),
               });
+            } else {
+              lines.push(...lns);
+            }
+            if (pa.after) {
+              lines.push({ parts: [], width: 0, size: pa.size || 10, h: pa.after });
             }
           }
-          y -= chunkH;
-          done += take;
+          if (!lines.length) {
+            lines.push({ parts: [], width: 0, size: 10, h: lineHeightOf(10, null) });
+          }
+          cells.push({
+            lines, padL, padR, padT, padB,
+            fill: (cell && cell.fill) || null,
+            jc: (paras[0] && paras[0].jc) || "",
+          });
+        }
+        const padT = Math.max(...cells.map((c) => c.padT));
+        const padB = Math.max(...cells.map((c) => c.padB));
+        const maxLines = Math.max(1, ...cells.map((c) => c.lines.length));
+        const lineHAt = (k) => Math.max(0, ...cells.map((c) => (c.lines[k] ? c.lines[k].h : 0)));
+        let contentH = 0;
+        for (let k = 0; k < maxLines; k++) contentH += lineHAt(k);
+        prepared.push({
+          cells, padT, padB, maxLines, lineHAt,
+          fullH: padT + padB + contentH,
+          flags: (tb.rowFlags && tb.rowFlags[rIdx]) || {},
+        });
+      }
+      const headerPreps = [];
+      for (const pr of prepared) {
+        if (!pr.flags.tblHeader) break;
+        headerPreps.push(pr);
+      }
+
+      const drawChunk = (pr, start, take) => {
+        let contentH = 0;
+        for (let k = 0; k < take; k++) contentH += pr.lineHAt(start + k);
+        const totalH = pr.padT + pr.padB + contentH;
+        let x0 = marginL;
+        for (let i = 0; i < ncols; i++) {
+          const c = pr.cells[i];
+          const wdt = colW[i];
+          if (c.fill) {
+            try {
+              page.drawRectangle({
+                x: x0, y: y - totalH, width: wdt, height: totalH,
+                color: C.parseColor("#" + c.fill, hitam),
+              });
+            } catch (_) { /* abaikan */ }
+          }
+          page.drawRectangle({
+            x: x0, y: y - totalH, width: wdt, height: totalH,
+            borderColor: C.rgb(0.75, 0.75, 0.75), borderWidth: 0.5,
+          });
+          let ly = y - c.padT;
+          for (let k = 0; k < take; k++) {
+            const ln = c.lines[start + k];
+            if (ln && ln.parts.length) {
+              const savedY = y;
+              y = ly;
+              drawLine(ln, x0 + c.padL, wdt - c.padL - c.padR, c.jc || "left", true);
+              y = savedY;
+            }
+            ly -= pr.lineHAt(start + k);
+          }
+          x0 += wdt;
+        }
+        y -= totalH;
+      };
+      const drawHeaders = () => {
+        for (const hp of headerPreps) {
+          if (hp.fullH > y - marginB && !diPuncak()) newPage();
+          drawChunk(hp, 0, hp.maxLines);
+        }
+      };
+
+      let drawnAny = false;
+      for (const pr of prepared) {
+        /* Baris yang tidak boleh terbelah dan tidak muat di sisa
+           halaman ini pindah utuh ke halaman berikutnya. */
+        if (pr.flags.cantSplit && pr.fullH <= usableH
+          && pr.fullH > y - marginB && !diPuncak()) {
+          newPage();
+          if (!pr.flags.tblHeader && headerPreps.length && drawnAny) drawHeaders();
+        }
+        let start = 0;
+        while (start < pr.maxLines) {
+          const avail = y - marginB;
+          let chunkContentH = 0, take = 0, pindah = false;
+          while (start + take < pr.maxLines) {
+            const lh = pr.lineHAt(start + take);
+            if (take === 0 && pr.padT + pr.padB + lh > avail && !diPuncak()) { pindah = true; break; }
+            if (take > 0 && pr.padT + pr.padB + chunkContentH + lh > avail) break;
+            chunkContentH += lh;
+            take++;
+          }
+          if (pindah || take <= 0) {
+            newPage();
+            if (!pr.flags.tblHeader && headerPreps.length && drawnAny) drawHeaders();
+            continue;
+          }
+          drawChunk(pr, start, take);
+          drawnAny = true;
+          start += take;
         }
       }
       y -= 6;
     };
 
-    const writeImage = async (entry) => {
+    /* Gambar: ukuran aslinya (extent) dipakai; hanya diperkecil
+       bila lebih lebar/tinggi dari area teks. Perataan mengikuti
+       paragraf aslinya (logo cover rata tengah, dsb.). */
+    const writeImage = async (b) => {
       let bytes;
-      try { bytes = await entry.async("uint8array"); } catch (_) { return; }
+      try { bytes = await b.entry.async("uint8array"); } catch (_) { return; }
       if (!bytes || !bytes.length) return;
       const isJpg = bytes[0] === 0xFF && bytes[1] === 0xD8;
       let img;
       try {
         img = isJpg ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
       } catch (_) { return; }
-      let iw = img.width || 0, ih = img.height || 0;
-      if (!(iw > 0 && ih > 0)) {
-        try {
-          const bmp = await decodeImage(bytes, "");
-          iw = bmp.width || bmp.naturalWidth || 0;
-          ih = bmp.height || bmp.naturalHeight || 0;
-        } catch (_) { /* pakai ukuran embed di bawah */ }
-      }
-      if (!(iw > 0 && ih > 0)) { iw = 800; ih = 600; }
-      const usableH = pageH - margin * 2;
-      let dw = maxW, dh = dw * ih / iw;
-      if (dh > usableH) { dh = usableH; dw = dh * iw / ih; }
-      if (y - dh < margin) newPage();
-      page.drawImage(img, { x: margin + (maxW - dw) / 2, y: y - dh, width: dw, height: dh });
+      let dw = b.wPt > 0 ? b.wPt : maxW;
+      let dh = b.hPt > 0 ? b.hPt
+        : dw * ((img.height || 1) / (img.width || 1));
+      const scale = Math.min(1, maxW / dw, usableH / dh);
+      dw *= scale;
+      dh *= scale;
+      if (y - dh < marginB) newPage();
+      const align = String(b.jc || "left").toLowerCase();
+      let x = marginL;
+      if (align === "center") x = marginL + (maxW - dw) / 2;
+      else if (align === "right") x = marginL + maxW - dw;
+      page.drawImage(img, { x, y: y - dh, width: dw, height: dh });
       y -= dh + 6;
     };
 
-    for (const b of blocks) {
-      if (b.type === "image") { await writeImage(b.entry); continue; }
-      if (b.type === "table") { writeTable(b.rows); continue; }
-      const text = b.text || "";
-      if (!text) { y -= 8; continue; }
-      if (b.heading) {
-        const size = Math.max(12, 20 - (b.heading - 1) * 3);
-        if (y - size * 2 < margin) newPage();
-        y -= size * 0.4;
-        writeLine(text, size, true);
-        y -= size * 0.5;
-      } else {
-        writeLine(text, 10.5, false);
+    let lastContentIdx = -1;
+    (blocks || []).forEach((b, i) => {
+      if (b && (b.type === "p" || b.type === "image" || b.type === "table")) lastContentIdx = i;
+    });
+    for (let bi = 0; bi < (blocks || []).length; bi++) {
+      const b = blocks[bi];
+      if (!b || b.type === "sectPr") continue;
+      if (b.type === "image") await writeImage(b);
+      else if (b.type === "table") await writeTable(b);
+      else await writePara(b);
+      /* Akhir seksi: pindah ke properti halaman seksi berikutnya
+         (halaman baru untuk nextPage/evenPage/oddPage, lanjut di
+         halaman sama untuk continuous selama ukurannya sama). */
+      if (b.type === "p" && b.sectEnd && bi < lastContentIdx) {
+        const st = String(b.sectEnd.sectType || "nextPage").toLowerCase();
+        const next = sectList[secIdx + 1] || null;
+        const sizeChanged = !!next && ((next.pageW || pageW) !== pageW || (next.pageH || pageH) !== pageH);
+        if (secIdx + 1 < sectList.length) { secIdx++; applySection(sectList[secIdx]); }
+        if (st === "continuous" && !sizeChanged) {
+          if (y > pageH - marginT) y = pageH - marginT;
+        } else {
+          newPage();
+          if (st === "evenpage" && doc.getPageCount() % 2 === 1) newPage();
+          else if (st === "oddpage" && doc.getPageCount() % 2 === 0) newPage();
+        }
       }
     }
     return doc;
   }
 
 
+
+
+
   register({
     id: "word2pdf",
     cat: "convert-to",
     name: "WORD ke PDF",
-    desc: "Ubah berkas .docx menjadi PDF (teks, tabel, dan gambar terbaca; tata letak asli tidak dipertahankan. Karakter Yunani/simbol khusus ditulis sebagai padanan latin, mis. α → alpha).",
+    desc: "Ubah berkas .docx menjadi PDF (teks, tabel, dan gambar terbaca; ukuran halaman, margin, font, ukuran huruf, perataan, spasi paragraf, jeda halaman, dan ukuran gambar mengikuti aslinya — semirip Save As PDF di Word. Karakter Yunani/simbol khusus ditulis sebagai padanan latin, mis. α → alpha).",
     icon: "word",
     accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     multiple: true,
