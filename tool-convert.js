@@ -239,53 +239,107 @@
     const doc = parseXml(xml);
     const body = doc.getElementsByTagNameNS("*", "body")[0] || doc.documentElement;
     const blocks = [];
-    /* Word sering membungkus isi dokumen dalam content control
-       (w:sdt > w:sdtContent). Isinya harus ikut dibaca, kalau tidak
-       paragraf/tabel di dalamnya hilang diam-diam. */
-    const datar = (node, out) => {
-      for (const child of node.childNodes) {
-        if (child.nodeType !== 1) continue;
-        const nm = (child.localName || child.nodeName || "").toLowerCase();
-        if (nm === "sdt") {
-          const isi = child.getElementsByTagNameNS("*", "sdtContent")[0];
-          if (isi) datar(isi, out);
+    const lname = (n) => (n.localName || n.nodeName || "").toLowerCase();
+
+    /* Teks sebuah paragraf/sel: semua w:t (dan a:t pada kotak teks
+       DrawingML) dalam urutan dokumen. w:tab/w:br/w:cr menjadi spasi
+       supaya kata dari run berbeda tidak menempel, dan batas
+       paragraf/baris/sel bersarang juga menjadi spasi. Kode field
+       (instrText) dan teks coretan (delText) tidak ikut dibaca. */
+    const nodeText = (node) => {
+      let out = "";
+      const jalan = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 3) { out += c.textContent; continue; }
+          if (c.nodeType !== 1) continue;
+          const tg = lname(c);
+          if (tg === "t") out += c.textContent || "";
+          else if (tg === "tab" || tg === "br" || tg === "cr") out += " ";
+          else if (tg === "instrtext" || tg === "deltext" || tg === "del") { /* lewati */ }
+          else {
+            if (tg === "p" || tg === "tr" || tg === "tc") out += " ";
+            jalan(c);
+            if (tg === "p" || tg === "tr" || tg === "tc") out += " ";
+          }
+        }
+      };
+      jalan(node);
+      return out.replace(/\s+/g, " ").trim();
+    };
+
+    const headingOf = (p) => {
+      const styleEl = p.getElementsByTagNameNS("*", "pStyle")[0];
+      const styleVal = styleEl ? (styleEl.getAttribute("w:val") || "") : "";
+      const m = /Heading\s*(\d)/i.exec(styleVal) || /Judul\s*(\d)/i.exec(styleVal);
+      if (m) return Number(m[1]);
+      const ol = p.getElementsByTagNameNS("*", "outlineLvl")[0];
+      if (ol) {
+        const v = Number(ol.getAttribute("w:val"));
+        if (Number.isFinite(v)) return v + 1;
+      }
+      return 0;
+    };
+
+    /* Baris tabel: hanya tr milik tabel ini (bukan tabel bersarang
+       di dalam sel), dan selnya hanya tc anak langsung. Isi sel
+       tetap dibaca utuh lewat nodeText (termasuk tabel bersarang
+       yang teksnya diratakan ke dalam sel). */
+    const tableRows = (tbl) => {
+      const rowEls = [];
+      const cariTr = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType !== 1) continue;
+          const tg = lname(c);
+          if (tg === "tr") { rowEls.push(c); continue; }
+          if (tg === "tbl") continue;
+          cariTr(c);
+        }
+      };
+      cariTr(tbl);
+      const rows = [];
+      for (const tr of rowEls) {
+        const cells = [];
+        for (const c of tr.childNodes) {
+          if (c.nodeType === 1 && lname(c) === "tc") cells.push(nodeText(c));
+        }
+        if (cells.length) rows.push(cells);
+      }
+      return rows;
+    };
+
+    /* Berjalan rekursif menuruni seluruh isi body dalam urutan
+       dokumen. Kontainer apa pun (content control w:sdt, hyperlink,
+       kotak teks w:txbxContent, AlternateContent/Choice, ins,
+       smartTag, customXml, dst.) diturunkan isinya; hanya w:tbl dan
+       w:p yang menjadi blok. Cabang Fallback pada AlternateContent
+       dilewati karena isinya duplikat dari Choice. Cara lama hanya
+       membaca anak langsung body, sehingga isi yang dibungkus Word
+       hilang diam-diam dan hasil PDF berhenti di tengah dokumen. */
+    const jalanBlok = (node) => {
+      for (const c of node.childNodes) {
+        if (c.nodeType !== 1) continue;
+        const tg = lname(c);
+        if (tg === "fallback") continue;
+        if (tg === "tbl") {
+          const rows = tableRows(c);
+          if (rows.length) blocks.push({ type: "table", rows });
           continue;
         }
-        out.push(child);
+        if (tg === "p") {
+          blocks.push({
+            type: "p",
+            text: nodeText(c),
+            heading: Math.min(6, headingOf(c)),
+          });
+          continue;
+        }
+        jalanBlok(c);
       }
     };
-    const anak = [];
-    datar(body, anak);
-    for (const node of anak) {
-      /* PENTING: pakai localName, bukan nodeName. Dokumen Word
-         memakai namespace (w:p, w:tbl) sehingga nodeName selalu
-         berawalan prefix — dengan nodeName, tidak satu pun paragraf
-         dikenali dan hasil konversi PDF jadi kosong. */
-      const tag = (node.localName || node.nodeName || "").toLowerCase();
-      if (tag === "p") {
-        const style = node.getElementsByTagNameNS("*", "pStyle")[0];
-        const styleVal = style ? (style.getAttribute("w:val") || "") : "";
-        let text = "";
-        for (const t of node.getElementsByTagNameNS("*", "t")) text += t.textContent;
-        if (node.getElementsByTagNameNS("*", "br").length) text = text.trim();
-        const heading = /^Heading(\d)$/i.exec(styleVal);
-        blocks.push({ type: "p", text: text.replace(/\s+/g, " ").trim(), heading: heading ? Number(heading[1]) : 0 });
-      } else if (tag === "tbl") {
-        const rows = [];
-        for (const tr of node.getElementsByTagNameNS("*", "tr")) {
-          const cells = [];
-          for (const tc of tr.getElementsByTagNameNS("*", "tc")) {
-            let text = "";
-            for (const t of tc.getElementsByTagNameNS("*", "t")) text += t.textContent;
-            cells.push(text.replace(/\s+/g, " ").trim());
-          }
-          if (cells.length) rows.push(cells);
-        }
-        if (rows.length) blocks.push({ type: "table", rows });
-      }
-    }
+    jalanBlok(body);
     return blocks;
   }
+
 
   /* --- PPTX -> PDF --- */
   async function pptxSlides(bytes) {
@@ -378,48 +432,95 @@
     const maxW = pageW - margin * 2;
     const font = await fontFor(doc, "Helvetica");
     const bold = await fontFor(doc, "HelveticaBold");
+    const hitam = C.rgb(0, 0, 0);
     let page = doc.addPage([pageW, pageH]);
     let y = pageH - margin;
 
     const newPage = () => { page = doc.addPage([pageW, pageH]); y = pageH - margin; };
 
-    const writeLine = (text, size, isBold) => {
-      const f = isBold ? bold : font;
-      const words = sanitizePdfText(text).split(/\s+/).filter(Boolean);
-      if (!words.length) { y -= size * 0.6; return; }
-      let line = "";
-      const flush = () => {
-        if (!line) return;
-        const h = size * 1.35;
-        if (y - h < margin) newPage();
-        page.drawText(line, { x: margin, y: y - size, size, font: f, color: C.rgb(0, 0, 0) });
-        y -= h;
-        line = "";
+    /* Bungkus teks menjadi baris-baris selebar `width`. Kata yang
+       lebih panjang dari satu baris dipotong per karakter supaya
+       tidak ada isi yang hilang. */
+    const wrapLines = (text, size, f, width) => {
+      const out = [];
+      const lebar = (t) => {
+        try { return f.widthOfTextAtSize(t, size); } catch (_) { return t.length * size * 0.5; }
       };
-      for (const w of words) {
-        const test = line ? line + " " + w : w;
-        let width = 0;
-        try { width = f.widthOfTextAtSize(test, size); } catch (_) { width = test.length * size * 0.5; }
-        if (width > maxW) { flush(); line = w; } else line = test;
+      const potongKata = (word) => {
+        let rest = word;
+        while (rest) {
+          let ambil = rest.length;
+          while (ambil > 1 && lebar(rest.slice(0, ambil)) > width) ambil--;
+          out.push(rest.slice(0, ambil));
+          rest = rest.slice(ambil);
+        }
+      };
+      for (const word of sanitizePdfText(text).split(/\s+/).filter(Boolean)) {
+        const last = out[out.length - 1];
+        const test = last ? last + " " + word : word;
+        if (lebar(test) <= width) {
+          if (last) out[out.length - 1] = test; else out.push(test);
+        } else if (lebar(word) <= width) {
+          out.push(word);
+        } else {
+          potongKata(word);
+        }
       }
-      flush();
+      return out;
     };
 
+    const writeLine = (text, size, isBold) => {
+      const f = isBold ? bold : font;
+      const lines = wrapLines(text, size, f, maxW);
+      if (!lines.length) { y -= size * 0.6; return; }
+      const h = size * 1.35;
+      for (const line of lines) {
+        if (y - h < margin) newPage();
+        page.drawText(line, { x: margin, y: y - size, size, font: f, color: hitam });
+        y -= h;
+      }
+    };
+
+    /* Tabel: isi sel dibungkus menjadi beberapa baris (tidak lagi
+       dipotong per karakter), tinggi baris mengikuti sel tertinggi,
+       dan baris yang lebih tinggi dari sisa halaman — atau lebih
+       tinggi dari satu halaman penuh — digambar terbelah antar
+       halaman tanpa menghilangkan isinya. */
     const writeTable = (rows) => {
+      if (!rows || !rows.length) return;
       const cols = Math.max(...rows.map((r) => r.length));
-      const size = 9;
+      if (!(cols > 0)) return;
+      const size = 9, lh = size * 1.35, pad = 3;
       const cw = maxW / cols;
+      const usableH = pageH - margin * 2;
       for (const r of rows) {
-        if (y - size * 1.8 < margin) newPage();
-        for (let i = 0; i < cols; i++) {
-          const cell = sanitizePdfText(r[i] || "");
-          let txt = cell;
-          try { txt = font.widthOfTextAtSize(cell, size) > cw - 4 ? cell.slice(0, Math.max(1, Math.floor((cw - 4) / (size * 0.55)))) : cell; }
-          catch (_) { /* biarkan */ }
-          page.drawRectangle({ x: margin + i * cw, y: y - size * 1.6, width: cw, height: size * 1.6, borderColor: C.rgb(0.75, 0.75, 0.75), borderWidth: 0.5 });
-          page.drawText(txt, { x: margin + i * cw + 2, y: y - size * 1.35, size, font, color: C.rgb(0, 0, 0) });
+        const selLines = [];
+        for (let i = 0; i < cols; i++) selLines.push(wrapLines(r[i] || "", size, font, cw - 4));
+        const nLines = Math.max(1, ...selLines.map((l) => l.length));
+        const rowH = nLines * lh + pad * 2;
+        if (rowH <= usableH && y - rowH < margin) newPage();
+        let done = 0;
+        while (done < nLines) {
+          const fit = Math.floor((y - margin - pad * 2) / lh);
+          if (fit < 1) { newPage(); continue; }
+          const take = Math.min(nLines - done, fit);
+          const chunkH = take * lh + pad * 2;
+          for (let i = 0; i < cols; i++) {
+            const x0 = margin + i * cw;
+            page.drawRectangle({
+              x: x0, y: y - chunkH, width: cw, height: chunkH,
+              borderColor: C.rgb(0.75, 0.75, 0.75), borderWidth: 0.5,
+            });
+            const cellLines = selLines[i].slice(done, done + take);
+            for (let k = 0; k < cellLines.length; k++) {
+              page.drawText(cellLines[k], {
+                x: x0 + 2, y: y - pad - size - k * lh, size, font, color: hitam,
+              });
+            }
+          }
+          y -= chunkH;
+          done += take;
         }
-        y -= size * 1.6;
       }
       y -= 6;
     };
@@ -432,14 +533,15 @@
         const size = Math.max(12, 20 - (b.heading - 1) * 3);
         if (y - size * 2 < margin) newPage();
         y -= size * 0.4;
-        page.drawText(sanitizePdfText(text), { x: margin, y: y - size, size, font: bold, color: C.rgb(0, 0, 0) });
-        y -= size * 1.7;
+        writeLine(text, size, true);
+        y -= size * 0.5;
       } else {
         writeLine(text, 10.5, false);
       }
     }
     return doc;
   }
+
 
   register({
     id: "word2pdf",
