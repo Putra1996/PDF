@@ -247,8 +247,10 @@
       }
       return null;
     };
+    const WNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const attrW = (el, name) =>
-      el ? (el.getAttribute("w:" + name) || el.getAttribute(name) || "") : "";
+      el ? ((el.getAttributeNS ? el.getAttributeNS(WNS, name) : null)
+        || el.getAttribute("w:" + name) || el.getAttribute(name) || "") : "";
 
     /* ---------- tema font (minor/major) ---------- */
     const themeFonts = { minor: null, major: null };
@@ -268,7 +270,7 @@
     /* ---------- gaya & bawaan dokumen ---------- */
     const fontNameOf = (fontsEl) => {
       if (!fontsEl) return null;
-      const g = (n) => fontsEl.getAttribute("w:" + n) || fontsEl.getAttribute(n) || "";
+      const g = (n) => attrW(fontsEl, n);
       const themeName = (v) =>
         v === "minorHAnsi" ? themeFonts.minor : v === "majorHAnsi" ? themeFonts.major : "";
       return g("ascii") || g("hAnsi") || themeName(g("asciiTheme")) ||
@@ -369,7 +371,7 @@
           defP = parsePPr(pDef ? childEl(pDef, "ppr") : null);
         }
         for (const st of sd.getElementsByTagNameNS("*", "style")) {
-          const id = attrW(st, "styleid");
+          const id = attrW(st, "styleId");
           if (!id) continue;
           const basedEl = childEl(st, "basedon");
           styles.set(id, {
