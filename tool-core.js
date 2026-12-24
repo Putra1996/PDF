@@ -175,6 +175,96 @@
     return zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
   }
 
+  /* ---------- teks aman untuk font standar (WinAnsi) ---------- */
+  /* Font bawaan PDF (Helvetica/Times/Courier) hanya mengenal WinAnsi
+     (CP1252). Karakter di luar itu — huruf Yunani seperti α, simbol
+     matematika seperti ≤, tanda panah, emoji — membuat pdf-lib
+     melempar "WinAnsi cannot encode ..." dan seluruh proses batal.
+     Agar konversi (mis. WORD ke PDF) tetap berjalan, teks diubah
+     dulu: huruf Yunani ditransliterasikan (α -> alpha), simbol jadi
+     padanan ASCII-nya (≤ -> <=, → -> ->), whitespace khusus jadi
+     spasi biasa, dan karakter lain yang tetap tidak terjangkau
+     dibuang. Hasilnya selalu hanya berisi karakter WinAnsi. */
+  const WINANSI_PENGGANTI = {
+    "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi",
+    "\uFB04": "ffl", "\uFB05": "st", "\uFB06": "st",
+    /* Huruf Yunani -> nama latinnya (tetap terbaca, mis. pada
+       taraf signifikansi "α = 0,05" menjadi "alpha = 0,05"). */
+    "\u03B1": "alpha", "\u03B2": "beta", "\u03B3": "gamma", "\u03B4": "delta",
+    "\u03B5": "epsilon", "\u03B6": "zeta", "\u03B7": "eta", "\u03B8": "theta",
+    "\u03B9": "iota", "\u03BA": "kappa", "\u03BB": "lambda", "\u03BC": "mu",
+    "\u03BD": "nu", "\u03BE": "xi", "\u03BF": "omicron", "\u03C0": "pi",
+    "\u03C1": "rho", "\u03C3": "sigma", "\u03C2": "sigma", "\u03C4": "tau",
+    "\u03C5": "upsilon", "\u03C6": "phi", "\u03C7": "chi", "\u03C8": "psi",
+    "\u03C9": "omega", "\u03D1": "theta", "\u03D5": "phi", "\u03D6": "pi",
+    "\u03F0": "kappa", "\u03F1": "rho", "\u03F5": "epsilon",
+    "\u0391": "Alpha", "\u0392": "Beta", "\u0393": "Gamma", "\u0394": "Delta",
+    "\u0395": "Epsilon", "\u0396": "Zeta", "\u0397": "Eta", "\u0398": "Theta",
+    "\u0399": "Iota", "\u039A": "Kappa", "\u039B": "Lambda", "\u039C": "Mu",
+    "\u039D": "Nu", "\u039E": "Xi", "\u039F": "Omicron", "\u03A0": "Pi",
+    "\u03A1": "Rho", "\u03A3": "Sigma", "\u03A4": "Tau", "\u03A5": "Upsilon",
+    "\u03A6": "Phi", "\u03A7": "Chi", "\u03A8": "Psi", "\u03A9": "Omega",
+    /* Simbol matematika & relasi -> padanan ASCII/teks. */
+    "\u2212": "-", "\u2044": "/", "\u2215": "/", "\u2236": ":",
+    "\u2264": "<=", "\u2265": ">=", "\u2260": "!=", "\u2248": "~=",
+    "\u2261": "==", "\u2245": "~=", "\u223C": "~",
+    "\u226A": "<<", "\u226B": ">>", "\u221D": "~",
+    "\u2200": "for all", "\u2203": "exists", "\u2208": "in", "\u2209": "not in",
+    "\u222A": "union", "\u2229": "intersection",
+    "\u2282": "subset", "\u2283": "contains", "\u2286": "subset of", "\u2287": "contains",
+    "\u2227": "and", "\u2228": "or", "\u00AC": "not",
+    "\u221E": "infinity", "\u221A": "sqrt", "\u221B": "cuberoot", "\u221C": "root4",
+    "\u2211": "sum", "\u220F": "product", "\u222B": "integral",
+    "\u2202": "partial", "\u2207": "nabla", "\u2206": "Delta",
+    "\u21D2": "=>", "\u21D4": "<=>", "\u2192": "->", "\u2190": "<-",
+    "\u2194": "<->", "\u2191": "up", "\u2193": "down", "\u2197": "up-right",
+    "\u2198": "down-right", "\u2196": "up-left", "\u2199": "down-left",
+    "\u00D7": "\u00D7", "\u00F7": "\u00F7",
+    /* Pangkat/indeks -> angka biasa. */
+    "\u2070": "0", "\u2074": "4", "\u2075": "5", "\u2076": "6", "\u2077": "7",
+    "\u2078": "8", "\u2079": "9", "\u207A": "+", "\u207B": "-", "\u207C": "=",
+    "\u207D": "(", "\u207E": ")", "\u2071": "i", "\u207F": "n",
+    "\u2080": "0", "\u2081": "1", "\u2082": "2", "\u2083": "3", "\u2084": "4",
+    "\u2085": "5", "\u2086": "6", "\u2087": "7", "\u2088": "8", "\u2089": "9",
+    "\u208A": "+", "\u208B": "-", "\u208C": "=", "\u208D": "(", "\u208E": ")",
+    /* Tanda lain yang sering muncul di dokumen. */
+    "\u2713": "[cek]", "\u2717": "[silang]", "\u2715": "[silang]",
+    "\u2605": "*", "\u2606": "*", "\u25CF": "*", "\u25CB": "o",
+    "\u2103": "C", "\u2109": "F", "\u2126": "ohm", "\u212B": "A",
+    /* Spasi/whitespace khusus -> spasi biasa; karakter tak terlihat dibuang. */
+    "\u00A0": " ", "\u2000": " ", "\u2001": " ", "\u2002": " ", "\u2003": " ",
+    "\u2004": " ", "\u2005": " ", "\u2006": " ", "\u2007": " ", "\u2008": " ",
+    "\u2009": " ", "\u200A": " ", "\u202F": " ", "\u205F": " ", "\u3000": " ",
+    "\u200B": "", "\u200C": "", "\u200D": "", "\uFEFF": "", "\u00AD": "",
+  };
+  const WINANSI_TAMBAHAN = new Set([
+    0x0152, 0x0153, 0x0160, 0x0161, 0x0178, 0x017D, 0x017E, 0x0192,
+    0x02C6, 0x02DC, 0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C,
+    0x201D, 0x201E, 0x2020, 0x2021, 0x2022, 0x2026, 0x2030, 0x2039,
+    0x203A, 0x20AC, 0x2122,
+  ]);
+  function winAnsiBisa(cp) {
+    return (cp >= 0x20 && cp <= 0x7E) || (cp >= 0xA0 && cp <= 0xFF) ||
+      WINANSI_TAMBAHAN.has(cp);
+  }
+  function sanitizePdfText(text) {
+    const s = String(text == null ? "" : text).normalize("NFC");
+    let out = "";
+    for (const ch of s) {
+      const cp = ch.codePointAt(0);
+      if (cp === 0x09 || cp === 0x0A || cp === 0x0D) { out += " "; continue; }
+      if (Object.prototype.hasOwnProperty.call(WINANSI_PENGGANTI, ch)) {
+        out += WINANSI_PENGGANTI[ch];
+        continue;
+      }
+      if (winAnsiBisa(cp)) { out += ch; continue; }
+      /* Aksen gabungan (setelah NFC biasanya sudah menyatu) dan
+         karakter lain di luar jangkauan WinAnsi dibuang diam-diam
+         supaya satu karakter aneh tidak menggagalkan seluruh berkas. */
+    }
+    return out.replace(/ +/g, " ");
+  }
+
   /* ---------- font ---------- */
   const fontCache = new Map();
   async function getFont(doc, kind) {
@@ -196,10 +286,12 @@
      tahu pengguna, bukan meledak dengan error internal. */
   async function drawTextSafe(page, text, opts) {
     if (!text) return true;
+    const safeText = sanitizePdfText(text);
+    if (!safeText.trim()) return true;
     const doc = page.doc;
     const font = await fontFor(doc, opts.font || "Helvetica");
     try {
-      page.drawText(text, Object.assign({ font, size: 12, color: rgb(0, 0, 0) }, opts, { font }));
+      page.drawText(safeText, Object.assign({ font, size: 12, color: rgb(0, 0, 0) }, opts, { font }));
       return true;
     } catch (err) {
       return false;
@@ -801,7 +893,7 @@ ${rels.join("\n")}
         const font = await asyncFont(stdFontName(op.font, op.bold, op.italic));
         const color = parseColor(op.color, rgb(0.07, 0.07, 0.07));
         const step = size * (op.lineHeight || 1.2);
-        const lines = wrapTextPdf(font, op.text || "", box.w, size);
+        const lines = wrapTextPdf(font, sanitizePdfText(op.text || ""), box.w, size);
         const align = op.align || "left";
         for (let i = 0; i < lines.length; i++) {
           const line = lines[i];
@@ -1702,7 +1794,7 @@ ${Array.from({ length: n }, (_, i) => `<Override PartName="/ppt/slides/slide${i 
     approxFont, stdFontName, applyVectorEdits, wrapTextPdf,
     pageTextBoxes, pageImageBoxes, pdfPointToCanvas, pdfRectToCanvas,
     sampleBackground, loadImageEl, applyEdits,
-    fontFor, drawTextSafe, getFont,
+    fontFor, drawTextSafe, getFont, sanitizePdfText,
     ambangTinta, titikTinta, skorProyeksi, cariSudut,
     putarTitik, rerataSkor, garisTeks, arahTeks, mad, median,
     analisisKemiringan, analisisHalaman,

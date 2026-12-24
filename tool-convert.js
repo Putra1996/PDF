@@ -7,7 +7,7 @@
   const C = window.PDFToolsCore;
   const {
     PDFDocument, register, tick, MM, loadDoc, saveDoc, openPdfjs, renderPage,
-    canvasToBytes, decodeImage, makeZip, fontFor, drawTextSafe,
+    canvasToBytes, decodeImage, makeZip, fontFor, drawTextSafe, sanitizePdfText,
   } = C;
 
   /* ============================================================
@@ -385,7 +385,7 @@
 
     const writeLine = (text, size, isBold) => {
       const f = isBold ? bold : font;
-      const words = String(text).split(/\s+/).filter(Boolean);
+      const words = sanitizePdfText(text).split(/\s+/).filter(Boolean);
       if (!words.length) { y -= size * 0.6; return; }
       let line = "";
       const flush = () => {
@@ -412,7 +412,7 @@
       for (const r of rows) {
         if (y - size * 1.8 < margin) newPage();
         for (let i = 0; i < cols; i++) {
-          const cell = r[i] || "";
+          const cell = sanitizePdfText(r[i] || "");
           let txt = cell;
           try { txt = font.widthOfTextAtSize(cell, size) > cw - 4 ? cell.slice(0, Math.max(1, Math.floor((cw - 4) / (size * 0.55)))) : cell; }
           catch (_) { /* biarkan */ }
@@ -432,7 +432,7 @@
         const size = Math.max(12, 20 - (b.heading - 1) * 3);
         if (y - size * 2 < margin) newPage();
         y -= size * 0.4;
-        page.drawText(text, { x: margin, y: y - size, size, font: bold, color: C.rgb(0, 0, 0) });
+        page.drawText(sanitizePdfText(text), { x: margin, y: y - size, size, font: bold, color: C.rgb(0, 0, 0) });
         y -= size * 1.7;
       } else {
         writeLine(text, 10.5, false);
@@ -445,7 +445,7 @@
     id: "word2pdf",
     cat: "convert-to",
     name: "WORD ke PDF",
-    desc: "Ubah berkas .docx menjadi PDF (teks dan tabel terbaca; tata letak asli tidak dipertahankan).",
+    desc: "Ubah berkas .docx menjadi PDF (teks dan tabel terbaca; tata letak asli tidak dipertahankan. Karakter Yunani/simbol khusus ditulis sebagai padanan latin, mis. α → alpha).",
     icon: "word",
     accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     multiple: true,
@@ -490,11 +490,11 @@
           const page = doc.addPage([pageW, pageH]);
           let y = pageH - margin;
           if (s.title) {
-            page.drawText(s.title, { x: margin, y: y - 20, size: 20, font: bold, color: C.rgb(0, 0, 0) });
+            page.drawText(sanitizePdfText(s.title), { x: margin, y: y - 20, size: 20, font: bold, color: C.rgb(0, 0, 0) });
             y -= 40;
           }
           for (const b of s.bullets) {
-            const words = b.split(/\s+/);
+            const words = sanitizePdfText(b).split(/\s+/).filter(Boolean);
             let line = "";
             const flush = () => {
               if (!line) return;
