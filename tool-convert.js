@@ -239,6 +239,30 @@
     const doc = parseXml(xml);
     const body = doc.getElementsByTagNameNS("*", "body")[0] || doc.documentElement;
     const blocks = [];
+
+    /* Peta rId -> berkas media untuk gambar tertanam (a:blip). */
+    const rels = new Map();
+    const relsXml = await xmlOf(zip, "word/_rels/document.xml.rels");
+    if (relsXml) {
+      const rd = parseXml(relsXml);
+      for (const rel of rd.getElementsByTagNameNS("*", "Relationship")) {
+        const id = rel.getAttribute("Id");
+        let target = (rel.getAttribute("Target") || "").replace(/^\.\//, "");
+        if (!id || !target) continue;
+        if (target.startsWith("/")) target = target.slice(1);
+        else if (!target.startsWith("word/")) target = "word/" + target;
+        rels.set(id, target);
+      }
+    }
+    const RNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const blipEmbeds = (node) => {
+      const out = [];
+      for (const b of node.getElementsByTagNameNS("*", "blip")) {
+        const rid = b.getAttributeNS(RNS, "embed") || b.getAttribute("r:embed");
+        if (rid) out.push(rid);
+      }
+      return out;
+    };
     const lname = (n) => (n.localName || n.nodeName || "").toLowerCase();
 
     /* Teks sebuah paragraf/sel: semua w:t (dan a:t pada kotak teks
@@ -315,28 +339,62 @@
        dilewati karena isinya duplikat dari Choice. Cara lama hanya
        membaca anak langsung body, sehingga isi yang dibungkus Word
        hilang diam-diam dan hasil PDF berhenti di tengah dokumen. */
-    const jalanBlok = (node) => {
+    const jalanBlok = (node, out) => {
       for (const c of node.childNodes) {
         if (c.nodeType !== 1) continue;
         const tg = lname(c);
+        /* Fallback hanya dibaca lewat induk AlternateContent di
+           bawah (bila Choice-nya tidak berisi teks). */
         if (tg === "fallback") continue;
+        if (tg === "alternatecontent") {
+          /* Kotak teks/gambar Word disimpan sebagai pasangan
+             Choice (DrawingML) + Fallback (VML). Umumnya teks ada
+             di Choice, tetapi ada dokumen yang Choice-nya hanya
+             berisi gambar dan teks aslinya hanya berada di
+             Fallback — melewatkan Fallback begitu saja membuat
+             bagian dokumen itu hilang seluruhnya. Jadi: baca
+             Choice dulu; hanya bila tidak ada isi teks sama
+             sekali, pakai Fallback. Urutan dan duplikasi tetap
+             terjaga. */
+          const choice = [...c.childNodes].find(
+            (n) => n.nodeType === 1 && lname(n) === "choice");
+          const fallback = [...c.childNodes].find(
+            (n) => n.nodeType === 1 && lname(n) === "fallback");
+          const tmp = [];
+          if (choice) jalanBlok(choice, tmp);
+          const adaIsi = tmp.some((b) => b.type === "table"
+            ? b.rows.length
+            : (b.text || "").trim());
+          if (adaIsi) out.push(...tmp);
+          else if (fallback) jalanBlok(fallback, out);
+          continue;
+        }
         if (tg === "tbl") {
           const rows = tableRows(c);
-          if (rows.length) blocks.push({ type: "table", rows });
+          if (rows.length) out.push({ type: "table", rows });
           continue;
         }
         if (tg === "p") {
-          blocks.push({
+          out.push({
             type: "p",
             text: nodeText(c),
             heading: Math.min(6, headingOf(c)),
           });
+          /* Gambar yang tertanam pada paragraf (logo, tangkapan
+             halaman jurnal, foto, dsb.) ikut disalin sebagai blok
+             gambar — tanpa ini seluruh isi bergambar dokumen
+             hilang dari hasil konversi. */
+          for (const rid of blipEmbeds(c)) {
+            const path = rels.get(rid);
+            const entry = path ? zip.file(path) : null;
+            if (entry) out.push({ type: "image", entry });
+          }
           continue;
         }
-        jalanBlok(c);
+        jalanBlok(c, out);
       }
     };
-    jalanBlok(body);
+    jalanBlok(body, blocks);
     return blocks;
   }
 
@@ -525,7 +583,34 @@
       y -= 6;
     };
 
+    const writeImage = async (entry) => {
+      let bytes;
+      try { bytes = await entry.async("uint8array"); } catch (_) { return; }
+      if (!bytes || !bytes.length) return;
+      const isJpg = bytes[0] === 0xFF && bytes[1] === 0xD8;
+      let img;
+      try {
+        img = isJpg ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
+      } catch (_) { return; }
+      let iw = img.width || 0, ih = img.height || 0;
+      if (!(iw > 0 && ih > 0)) {
+        try {
+          const bmp = await decodeImage(bytes, "");
+          iw = bmp.width || bmp.naturalWidth || 0;
+          ih = bmp.height || bmp.naturalHeight || 0;
+        } catch (_) { /* pakai ukuran embed di bawah */ }
+      }
+      if (!(iw > 0 && ih > 0)) { iw = 800; ih = 600; }
+      const usableH = pageH - margin * 2;
+      let dw = maxW, dh = dw * ih / iw;
+      if (dh > usableH) { dh = usableH; dw = dh * iw / ih; }
+      if (y - dh < margin) newPage();
+      page.drawImage(img, { x: margin + (maxW - dw) / 2, y: y - dh, width: dw, height: dh });
+      y -= dh + 6;
+    };
+
     for (const b of blocks) {
+      if (b.type === "image") { await writeImage(b.entry); continue; }
       if (b.type === "table") { writeTable(b.rows); continue; }
       const text = b.text || "";
       if (!text) { y -= 8; continue; }
@@ -547,7 +632,7 @@
     id: "word2pdf",
     cat: "convert-to",
     name: "WORD ke PDF",
-    desc: "Ubah berkas .docx menjadi PDF (teks dan tabel terbaca; tata letak asli tidak dipertahankan. Karakter Yunani/simbol khusus ditulis sebagai padanan latin, mis. α → alpha).",
+    desc: "Ubah berkas .docx menjadi PDF (teks, tabel, dan gambar terbaca; tata letak asli tidak dipertahankan. Karakter Yunani/simbol khusus ditulis sebagai padanan latin, mis. α → alpha).",
     icon: "word",
     accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     multiple: true,
